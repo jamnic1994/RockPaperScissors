@@ -10,7 +10,7 @@ export async function DiscordRequest(endpoint, options) {
     headers: {
       Authorization: `Bot ${process.env.DISCORD_TOKEN}`,
       'Content-Type': 'application/json; charset=UTF-8',
-      'User-Agent': 'DiscordBot (https://github.com/discord/discord-example-app, 1.0.0)',
+      'User-Agent': 'DiscordBot (https://github.com/jamnic1994/RockPaperScissors, 1.0.0)',
     },
     ...options
   });
@@ -18,6 +18,7 @@ export async function DiscordRequest(endpoint, options) {
   if (!res.ok) {
     const data = await res.json();
     console.log(res.status);
+    console.log("Using token:", process.env.DISCORD_TOKEN ? "Loaded ✅" : "Missing ❌");
     throw new Error(JSON.stringify(data));
   }
   // return original response

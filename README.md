@@ -1,4 +1,4 @@
-# Getting Started app for Discord
+# Rock Paper Scissors
 
 ## Project structure
 Below is a basic overview of the project structure:
