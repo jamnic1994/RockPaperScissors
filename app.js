@@ -8,7 +8,7 @@ import {
   MessageComponentTypes,
   verifyKeyMiddleware,
 } from 'discord-interactions';
-import { getRandomEmoji, DiscordRequest } from './utils.js';
+import {getRandomEmoji, DiscordRequest, getRandomBotChoice} from './utils.js';
 import { getShuffledOptions, getResult } from './game.js';
 
 // Create an express app
@@ -51,53 +51,83 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
             {
               type: MessageComponentTypes.TEXT_DISPLAY,
               // Fetches a random emoji to send from a helper function
-              content: `hello world ${getRandomEmoji()}`
+              content: `Hello World ${getRandomEmoji()}!!`
             }
           ]
         },
       });
     }
 
-    // "challenge" command
+// inside your interaction handler
     if (name === 'challenge' && id) {
-      // Interaction context
       const context = req.body.context;
-      // User ID is in user field for (G)DMs, and member for servers
+
+      // User ID of challenger
       const userId = context === 0 ? req.body.member.user.id : req.body.user.id;
-      // User's object choice
-      const objectName = req.body.data.options[0].value;
 
-      // Create active game using message ID as the game ID
-      activeGames[id] = {
-        id: userId,
-        objectName,
-      };
+      // Extract options
+      const options = req.body.data.options || [];
+      const opponentOption = options.find(o => o.name === 'opponent');
+      const objectOption = options.find(o => o.name === 'object');
 
-      return res.send({
-        type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
-        data: {
-          flags: InteractionResponseFlags.IS_COMPONENTS_V2,
-          components: [
-            {
-              type: MessageComponentTypes.TEXT_DISPLAY,
-              // Fetches a random emoji to send from a helper function
-              content: `Rock papers scissors challenge from <@${userId}>`,
-            },
-            {
-              type: MessageComponentTypes.ACTION_ROW,
-              components: [
-                {
-                  type: MessageComponentTypes.BUTTON,
-                  // Append the game ID to use later on
-                  custom_id: `accept_button_${req.body.id}`,
-                  label: 'Accept',
-                  style: ButtonStyleTypes.PRIMARY,
-                },
-              ],
-            },
-          ],
-        },
-      });
+      const opponentId = opponentOption ? opponentOption.value : null;
+      const objectName = objectOption.value;
+
+      // === PvP Mode ===
+      if (opponentId && opponentId !== process.env.APP_ID) {
+        // Save the challenger’s choice in activeGames
+        activeGames[id] = {
+          challengerId: userId,
+          opponentId,
+          objectName,
+        };
+
+        return res.send({
+          type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            flags: InteractionResponseFlags.IS_COMPONENTS_V2,
+            components: [
+              {
+                type: MessageComponentTypes.TEXT_DISPLAY,
+                content: `Rock Paper Scissors challenge from <@${userId}> to <@${opponentId}>!`,
+              },
+              {
+                type: MessageComponentTypes.ACTION_ROW,
+                components: [
+                  {
+                    type: MessageComponentTypes.BUTTON,
+                    custom_id: `accept_button_${req.body.id}`,
+                    label: 'Accept',
+                    style: ButtonStyleTypes.PRIMARY,
+                  },
+                ],
+              },
+            ],
+          },
+        });
+      }
+
+      // === PvBot Mode ===
+      else {
+        const botChoice = getRandomBotChoice(); // helper function
+        const resultStr = getResult(
+            { id: userId, objectName },
+            { id: 'BOT', objectName: botChoice }
+        );
+
+        return res.send({
+          type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: {
+            flags: InteractionResponseFlags.IS_COMPONENTS_V2,
+            components: [
+              {
+                type: MessageComponentTypes.TEXT_DISPLAY,
+                content: `You chose **${objectName}**. The bot chose **${botChoice}**.\n\n${resultStr}`,
+              },
+            ],
+          },
+        });
+      }
     }
 
     console.error(`unknown command: ${name}`);
@@ -105,19 +135,16 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
   }
 
   if (type === InteractionType.MESSAGE_COMPONENT) {
-    // custom_id set in payload when sending message component
     const componentId = data.custom_id;
 
+    // === Accept Button ===
     if (componentId.startsWith('accept_button_')) {
-      // get the associated game ID
       const gameId = componentId.replace('accept_button_', '');
-      // Delete message with token in request body
-      const endpoint = `webhooks/${process.env.APP_ID}/${req.body.token}/messages/${req.body.message.id}`;
+
       try {
         await res.send({
           type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
           data: {
-            // Indicates it'll be an ephemeral message
             flags: InteractionResponseFlags.EPHEMERAL | InteractionResponseFlags.IS_COMPONENTS_V2,
             components: [
               {
@@ -129,44 +156,62 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
                 components: [
                   {
                     type: MessageComponentTypes.STRING_SELECT,
-                    // Append game ID
                     custom_id: `select_choice_${gameId}`,
-                    options: getShuffledOptions(),
+                    options: getShuffledOptions(), // ✅ call function
                   },
                 ],
               },
             ],
           },
         });
-        // Delete previous message
+
+        // Delete the challenge message (keeps channel clean)
+        const endpoint = `webhooks/${process.env.APP_ID}/${req.body.token}/messages/${req.body.message.id}`;
         await DiscordRequest(endpoint, { method: 'DELETE' });
       } catch (err) {
-        console.error('Error sending message:', err);
+        console.error('Error sending accept flow:', err);
       }
-    } else if (componentId.startsWith('select_choice_')) {
-      // get the associated game ID
+    }
+
+    // === Choice Select ===
+    else if (componentId.startsWith('select_choice_')) {
       const gameId = componentId.replace('select_choice_', '');
 
       if (activeGames[gameId]) {
-        // Interaction context
         const context = req.body.context;
-        // Get user ID and object choice for responding user
-        // User ID is in user field for (G)DMs, and member for servers
         const userId = context === 0 ? req.body.member.user.id : req.body.user.id;
         const objectName = data.values[0];
-        // Calculate result from helper function
-        const resultStr = getResult(activeGames[gameId], {
-          id: userId,
-          objectName,
-        });
 
-        // Remove game from storage
+        // ✅ Only allow the *challenged opponent* to pick
+        if (userId !== activeGames[gameId].opponentId) {
+          return res.send({
+            type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+            data: {
+              flags: InteractionResponseFlags.EPHEMERAL,
+              content: "❌ You are not the challenged opponent!",
+            },
+          });
+        }
+
+        // Challenger details already stored
+        const challenger = {
+          id: activeGames[gameId].challengerId,
+          objectName: activeGames[gameId].objectName,
+        };
+
+        const opponent = { id: userId, objectName };
+
+        // Build a descriptive result string
+        const outcome = getResult(challenger, opponent); // e.g., "Rock crushes Scissors! You win!"
+        const resultStr = `<@${challenger.id}> chose **${challenger.objectName}**.\n` +
+            `<@${opponent.id}> chose **${opponent.objectName}**.\n\n` +
+            `**${outcome}**`;
+
+        // Clear the game
         delete activeGames[gameId];
-        // Update message with token in request body
-        const endpoint = `webhooks/${process.env.APP_ID}/${req.body.token}/messages/${req.body.message.id}`;
 
         try {
-          // Send results
+          // Public result message
           await res.send({
             type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
             data: {
@@ -174,32 +219,33 @@ app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async fun
               components: [
                 {
                   type: MessageComponentTypes.TEXT_DISPLAY,
-                  content: resultStr
-                }
-              ]
+                  content: resultStr,
+                },
+              ],
             },
           });
-          // Update ephemeral message
+
+          // Update ephemeral "choice" menu → confirmation
+          const endpoint = `webhooks/${process.env.APP_ID}/${req.body.token}/messages/${req.body.message.id}`;
           await DiscordRequest(endpoint, {
             method: 'PATCH',
             body: {
               components: [
                 {
                   type: MessageComponentTypes.TEXT_DISPLAY,
-                  content: 'Nice choice ' + getRandomEmoji()
-                }
+                  content: '✅ Nice choice ' + getRandomEmoji(),
+                },
               ],
             },
           });
         } catch (err) {
-          console.error('Error sending message:', err);
+          console.error('Error sending result:', err);
         }
       }
     }
 
     return;
   }
-
 
 
   console.error('unknown interaction type', type);

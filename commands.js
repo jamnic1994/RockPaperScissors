@@ -1,35 +1,27 @@
 import 'dotenv/config';
-import { getRPSChoices } from './game.js';
-import { capitalize, InstallGlobalCommands } from './utils.js';
+import { getShuffledOptions} from './game.js';
+import { InstallGlobalCommands } from './utils.js';
 
 // Get the game choices from game.js
 function createCommandChoices() {
-  const choices = getRPSChoices();
   const commandChoices = [];
+  const options = getShuffledOptions(); // already array of { label, value, description }
 
-  for (let choice of choices) {
+  for (let opt of options) {
     commandChoices.push({
-      name: capitalize(choice),
-      value: choice.toLowerCase(),
+      name: opt.label,    // capitalized name
+      value: opt.value,   // actual value ("rock", "paper", etc.)
+      description: opt.description,
     });
   }
 
   return commandChoices;
 }
 
-// Simple test command
-const TEST_COMMAND = {
-  name: 'test',
-  description: 'Basic command',
-  type: 1,
-  integration_types: [0, 1],
-  contexts: [0, 1, 2],
-};
-
 // Command containing options
 const CHALLENGE_COMMAND = {
   name: 'challenge',
-  description: 'Challenge to a match of rock paper scissors',
+  description: 'Challenge the bot or another member to rock paper scissors',
   options: [
     {
       type: 3,
@@ -38,12 +30,18 @@ const CHALLENGE_COMMAND = {
       required: true,
       choices: createCommandChoices(),
     },
+    {
+      type: 6, // USER type
+      name: 'opponent',
+      description: 'Who do you want to challenge? Leave empty to play the bot.',
+      required: false,
+    },
   ],
   type: 1,
   integration_types: [0, 1],
   contexts: [0, 2],
 };
 
-const ALL_COMMANDS = [TEST_COMMAND, CHALLENGE_COMMAND];
+const ALL_COMMANDS = [CHALLENGE_COMMAND];
 
 InstallGlobalCommands(process.env.APP_ID, ALL_COMMANDS);

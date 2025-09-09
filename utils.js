@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import {getRPSChoices, getShuffledOptions} from "./game.js";
 
 export async function DiscordRequest(endpoint, options) {
   // append endpoint to root API URL
@@ -18,7 +19,6 @@ export async function DiscordRequest(endpoint, options) {
   if (!res.ok) {
     const data = await res.json();
     console.log(res.status);
-    console.log("Using token:", process.env.DISCORD_TOKEN ? "Loaded ✅" : "Missing ❌");
     throw new Error(JSON.stringify(data));
   }
   // return original response
@@ -41,6 +41,11 @@ export async function InstallGlobalCommands(appId, commands) {
 export function getRandomEmoji() {
   const emojiList = ['😭','😄','😌','🤓','😎','😤','🤖','😶‍🌫️','🌏','📸','💿','👋','🌊','✨'];
   return emojiList[Math.floor(Math.random() * emojiList.length)];
+}
+
+export function getRandomBotChoice() {
+  const choices = getRPSChoices().map(c => c.name); // ["rock", "paper", "scissors"]
+  return choices[Math.floor(Math.random() * choices.length)];
 }
 
 export function capitalize(str) {
