@@ -14,10 +14,13 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 
 | Path | Purpose |
 | --- | --- |
-| `app.js` | Express entry point, `POST /interactions`, slash commands, buttons, select menus and in-memory games. |
-| `commands.js` | Defines `/challenge` and registers global commands immediately on import. |
-| `game.js` | Move definitions, shuffled menu options, outcome calculation and result formatting. |
-| `utils.js` | Discord REST requests, global registration helper, random bot moves, emoji and capitalisation helpers. |
+| `app.js` | Express entry point, signature verification and Discord message cleanup. |
+| `commands.js` | Deploys global commands immediately on import. |
+| `src/games/index.js` | Maps slash command names to game strategies for registration and play. |
+| `src/games/rock-paper-scissors.js` | Pure move definitions and scoring. |
+| `src/matches.js` | Bot move selection, opponent checks and in-memory match lifecycle. |
+| `src/discord/` | Command builder (`commands.js`), interaction handler (`interactions.js`) and REST client (`api.js`). |
+| `test/` | Offline rules and interaction tests using Node's built-in test runner. |
 | `examples/` | Tutorial samples in `app.js`, `button.js`, `command.js`, `modal.js` and `selectMenu.js`. The server starts from the root `app.js`. |
 | `package.json`, `package-lock.json` | Scripts, runtime requirements and dependency versions. |
 | `renovate.json`, `.gitignore` | Dependency update settings and Git exclusions. |
@@ -32,12 +35,12 @@ Run from the repository root.
 | Install | `npm ci` | Installs locked dependencies. |
 | Run | `npm start` | Runs `node app.js` on `PORT` (default 3000). |
 | Develop | `npm run dev` | Runs `nodemon app.js` with automatic restarts. |
-| Check syntax offline | `node --check app.js && node --check commands.js && node --check game.js && node --check utils.js` | Parses the root modules without executing them. |
-| Discover and run tests offline | `node --test` | Uses Node's built-in test runner. No tests or `npm test` script currently exist. Zero discovered tests provide no gameplay coverage. |
-| Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with `ALL_COMMANDS`, currently only `/challenge`. |
+| Check syntax offline | `node --check app.js && node --check commands.js` | Parses the root modules without executing them. |
+| Run tests offline | `npm test` or `node --test` | Exercises game rules and simulated interactions without loading runtime configuration. |
+| Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
 
 ## Working on game rules
 
-Currently `getResult` returns a Discord-formatted string, and `game.js` imports `utils.js`, which loads runtime configuration. When changing scoring, isolate the pure calculation in a dependency-free module and test it directly with `node:test`. Cover all nine ordered move pairs using the lowercase values sent by the command and select menu. The current rules use capitalised keys, which causes incorrect draws.
+Follow the game strategy contract in README.md. Keep game modules dependency-free and register them in `src/games/index.js`. Cover all nine ordered Rock Paper Scissors move pairs in offline tests. Use `src/discord/commands.js` for command payload tests. Never import the root deployment script or server in tests.
