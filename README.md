@@ -11,7 +11,7 @@ Choose **Rock**, **Paper** or **Scissors** in the required `object` field. The o
 | `/challenge object:Rock` | The bot picks a random move and immediately posts both moves and the result. |
 | `/challenge object:Paper opponent:@Jamie` | The bot posts a public invitation without revealing your move. Jamie clicks **Accept** and picks a move from a private menu. The bot then posts both moves and the result in the channel. |
 
-**Known scoring bug** — Player moves use lowercase values such as `rock`, while the rules in [game.js](game.js) use keys such as `Rock`. Every player-versus-player round currently reports a draw. Against the bot, player wins are incorrectly reported as draws.
+Run `npm test` after installing dependencies to check game rules and simulated Discord interactions offline. No credentials are required for tests.
 
 ## Run locally
 
@@ -72,18 +72,29 @@ Run registration once during setup and again when command definitions change. To
 
 ## Multiplayer limitations
 
-- Anyone who can see a challenge can click **Accept**. The bot removes the invitation before it checks the player's identity at move selection, so another member can interrupt a game.
+- Only the invited player can accept and submit a move. If a challenge is no longer active, start another round.
 - Pending challenges live in memory and have no timeout. Restarting the server clears them, including during development reloads. The bot does not save scores or match history.
 
-## Code guide
+## Architecture and adding games
 
-| File | Responsibility |
+The bot uses the Strategy pattern for games in which two players each choose one move. A registry maps slash command names to strategies. Both command registration and the running server use the same registry.
+
+| Layer | Responsibility |
 | --- | --- |
-| [app.js](app.js) | Verifies incoming requests, handles commands and components, and tracks pending games. |
-| [commands.js](commands.js) | Defines and registers the global slash command. |
-| [game.js](game.js) | Defines moves, builds menu choices and calculates results. |
-| [utils.js](utils.js) | Sends Discord API requests and supplies random bot moves and formatting helpers. |
-| [examples/](examples/) | Contains reference code from the Discord tutorial. The running bot uses the root-level files. |
+| [Game strategies](src/games/) | Define legal moves and resolve a pair of moves without Discord or network access. |
+| [Match service](src/matches.js) | Chooses bot moves, tracks invitations by interaction ID and checks who can play. |
+| [Discord adapter](src/discord/) | Builds command definitions, translates interactions into match operations, formats replies and sends REST requests. |
+| [app.js](app.js) and [commands.js](commands.js) | Start the HTTP server and deploy global commands, respectively. |
+
+### Add a simultaneous-choice game
+
+1. Create a module in [src/games/](src/games/) following [Rock Paper Scissors](src/games/rock-paper-scissors.js). Export a display `name`, a `moves` array of unique lowercase strings and a pure `resolve(first, second)` function. Each move appears in both the slash command and the private menu.
+2. Return `{ winner: null }` for a draw. Otherwise return `{ winner: 0, verb: 'beats' }` for a first-player win or `{ winner: 1, verb: 'beats' }` for a second-player win. The verb describes what the winning move does to the losing move.
+3. Add a unique command name and strategy to [the registry](src/games/index.js). Keep `challenge` mapped to Rock Paper Scissors.
+4. Add rule tests and run `npm test`. [The interaction tests](test/interactions.test.js) demonstrate a second game using the shared flow.
+5. When ready to deploy, restart the server and register the updated global commands as described above.
+
+Games with multiple turns or a board will need their own match flow. Keep their rules independent of the Discord adapter. The [examples](examples/) directory contains historical tutorial snippets outside the running application.
 
 ## License
 
