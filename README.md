@@ -1,104 +1,90 @@
 # Rock Paper Scissors
 
-## Project structure
-Below is a basic overview of the project structure:
+Play a round of Rock Paper Scissors in Discord against the bot or another server member. The bot registers one slash command, `/challenge`.
 
-```
-├── examples    -> short, feature-specific sample apps
-│   ├── app.js  -> finished app.js code
-│   ├── button.js
-│   ├── command.js
-│   ├── modal.js
-│   ├── selectMenu.js
-├── .env.sample -> sample .env file
-├── app.js      -> main entrypoint for app
-├── commands.js -> slash command payloads + helpers
-├── game.js     -> logic specific to RPS
-├── utils.js    -> utility functions and enums
-├── package.json
-├── README.md
-└── .gitignore
-```
+## How to play
 
-## Running app locally
+Choose **Rock**, **Paper** or **Scissors** in the required `object` field. The optional `opponent` field determines who plays against you.
 
-Before you start, you'll need to install [NodeJS](https://nodejs.org/en/download/) and [create a Discord app](https://discord.com/developers/applications) with the proper permissions:
-- `applications.commands`
-- `bot` (with Send Messages enabled)
+| Example | What happens |
+| --- | --- |
+| `/challenge object:Rock` | The bot picks a random move and immediately posts both moves and the result. |
+| `/challenge object:Paper opponent:@Jamie` | The bot posts a public invitation without revealing your move. Jamie clicks **Accept** and picks a move from a private menu. The bot then posts both moves and the result in the channel. |
 
+**Known scoring bug** — Player moves use lowercase values such as `rock`, while the rules in [game.js](game.js) use keys such as `Rock`. Every player-versus-player round currently reports a draw. Against the bot, player wins are incorrectly reported as draws.
 
-Configuring the app is covered in detail in the [getting started guide](https://discord.com/developers/docs/getting-started).
+## Run locally
 
-### Setup project
+You'll need Node.js 18 or later, npm, a Discord application and a server where you can install it.
 
-First clone the project:
-```
-git clone https://github.com/discord/discord-example-app.git
+### 1. Install dependencies
+
+```sh
+git clone https://github.com/jamnic1994/RockPaperScissors.git
+cd RockPaperScissors
+npm ci
 ```
 
-Then navigate to its directory and install dependencies:
-```
-cd discord-example-app
-npm install
-```
-### Get app credentials
+### 2. Configure the Discord application
 
-Fetch the credentials from your app's settings and add them to a `.env` file (see `.env.sample` for an example). You'll need your app ID (`APP_ID`), bot token (`DISCORD_TOKEN`), and public key (`PUBLIC_KEY`).
+Create an application in the [Discord Developer Portal](https://discord.com/developers/applications). Install it on your test server with the `applications.commands` and `bot` scopes and the **Send Messages** permission.
 
-Fetching credentials is covered in detail in the [getting started guide](https://discord.com/developers/docs/getting-started).
+Create a file named `.env` in the project root. Replace the placeholders with the application ID and public key from **General Information** and the token from **Bot**.
 
-> 🔑 Environment variables can be added to the `.env` file in Glitch or when developing locally, and in the Secrets tab in Replit (the lock icon on the left).
-
-### Install slash commands
-
-The commands for the example app are set up in `commands.js`. All of the commands in the `ALL_COMMANDS` array at the bottom of `commands.js` will be installed when you run the `register` command configured in `package.json`:
-
-```
-npm run register
+```dotenv
+APP_ID=your_application_id
+PUBLIC_KEY=your_public_key
+DISCORD_TOKEN=your_bot_token
+PORT=3000
 ```
 
-### Run the app
+Keep the bot token private. Git ignores `.env`. You can omit `PORT` to use the default port of `3000`.
 
-After your credentials are added, go ahead and run the app:
+### 3. Start the server
 
+```sh
+npm start
 ```
-node app.js
-```
 
-> ⚙️ A package [like `nodemon`](https://github.com/remy/nodemon), which watches for local changes and restarts your app, may be helpful while locally developing.
+For development, use `npm run dev` to restart the server automatically when files change.
 
-If you aren't following the [getting started guide](https://discord.com/developers/docs/getting-started), you can move the contents of `examples/app.js` (the finished `app.js` file) to the top-level `app.js`.
+### 4. Connect Discord to your local server
 
-### Set up interactivity
+The Express server receives signed HTTP requests at `POST /interactions`. Discord needs a public HTTPS URL to reach it. For local development, you can run [ngrok](https://ngrok.com/) in a second terminal while the server is running.
 
-The project needs a public endpoint where Discord can send requests. To develop and test locally, you can use something like [`ngrok`](https://ngrok.com/) to tunnel HTTP traffic.
-
-Install ngrok if you haven't already, then start listening on port `3000`:
-
-```
+```sh
 ngrok http 3000
 ```
 
-You should see your connection open:
+If you changed `PORT`, use the same port for the tunnel. Append `/interactions` to the HTTPS forwarding URL and save it as the application's **Interactions Endpoint URL** in the Developer Portal.
 
+For example, if the tunnel forwards `https://example.ngrok.app`, enter `https://example.ngrok.app/interactions`. Update this setting whenever the forwarding URL changes.
+
+### 5. Register the command
+
+**Registration replaces all global commands for the configured application** with the list in [commands.js](commands.js), currently just `/challenge`. Check `APP_ID` before running this on an application that already has commands.
+
+```sh
+npm run register
 ```
-Tunnel Status                 online
-Version                       2.0/2.0
-Web Interface                 http://127.0.0.1:4040
-Forwarding                    https://1234-someurl.ngrok.io -> localhost:3000
 
-Connections                  ttl     opn     rt1     rt5     p50     p90
-                              0       0       0.00    0.00    0.00    0.00
-```
+Run registration once during setup and again when command definitions change. To check the connection, open a channel in your test server and run `/challenge` with an object selected and no opponent. You should see both moves in the reply.
 
-Copy the forwarding address that starts with `https`, in this case `https://1234-someurl.ngrok.io`, then go to your [app's settings](https://discord.com/developers/applications).
+## Multiplayer limitations
 
-On the **General Information** tab, there will be an **Interactions Endpoint URL**. Paste your ngrok address there, and append `/interactions` to it (`https://1234-someurl.ngrok.io/interactions` in the example).
+- Anyone who can see a challenge can click **Accept**. The bot removes the invitation before it checks the player's identity at move selection, so another member can interrupt a game.
+- Pending challenges live in memory and have no timeout. Restarting the server clears them, including during development reloads. The bot does not save scores or match history.
 
-Click **Save Changes**, and your app should be ready to run 🚀
+## Code guide
 
-## Other resources
-- Read **[the documentation](https://discord.com/developers/docs/intro)** for in-depth information about API features.
-- Browse the `examples/` folder in this project for smaller, feature-specific code examples
-- Join the **[Discord Developers server](https://discord.gg/discord-developers)** to ask questions about the API, attend events hosted by the Discord API team, and interact with other devs.
-- Check out **[community resources](https://discord.com/developers/docs/topics/community-resources#community-resources)** for language-specific tools maintained by community members.
+| File | Responsibility |
+| --- | --- |
+| [app.js](app.js) | Verifies incoming requests, handles commands and components, and tracks pending games. |
+| [commands.js](commands.js) | Defines and registers the global slash command. |
+| [game.js](game.js) | Defines moves, builds menu choices and calculates results. |
+| [utils.js](utils.js) | Sends Discord API requests and supplies random bot moves and formatting helpers. |
+| [examples/](examples/) | Contains reference code from the Discord tutorial. The running bot uses the root-level files. |
+
+## License
+
+[MIT](LICENSE)
