@@ -70,7 +70,13 @@ Expired rounds emit `Challenge expired`. Solo rounds emit `Bot match completed`.
 | `DEBUG` | Configuration validation success, match lifecycle events and all events below |
 | `INFO` (default) | Server startup, successful command registration, warnings and errors |
 | `WARN` | Failed Discord message cleanup or expiration edits and errors |
-| `ERROR` | Invalid configuration, startup failures, failed registration and Discord cleanup responses with HTTP 400 or 401 |
+| `ERROR` | Invalid configuration, startup failures, unexpected interaction failures, failed registration and Discord cleanup responses with HTTP 400 or 401 |
+
+#### Interaction errors
+
+The server verifies Discord signatures before processing gameplay. Unsigned requests receive HTTP 401. The route limits uncompressed request bodies to 1 MiB and rejects malformed signed JSON with HTTP 400.
+
+Malformed commands and stale controls receive private notices. Unexpected failures before acknowledgement return a generic private reply when possible. After acknowledgement, the server logs failures without sending another reply. Logs omit request payloads, player moves and exception details.
 
 #### Discord request failures
 

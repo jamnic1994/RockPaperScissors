@@ -17,7 +17,8 @@ function message(content, control, ephemeral = false) {
   return { response: { type: Response.CHANNEL_MESSAGE_WITH_SOURCE, data } };
 }
 
-const notice = text => message(text, null, true);
+export const notice = text => message(text, null, true);
+const hasText = value => typeof value === 'string' && value.trim().length > 0;
 
 function resolveOpponent(option, users, appId) {
   // Only an omitted opponent or this application selects bot play.
@@ -60,7 +61,13 @@ export function createHandler(games, matches, appId, request, logger = createLog
   function startChallenge(id, data, player, token) {
     const game = games.get(data.name);
     if (!game) return notice('Unknown game.');
-    const option = name => data.options?.find(entry => entry.name === name);
+    if (!Array.isArray(data.options) || data.options.some(entry => !hasText(entry?.name))) {
+      return notice('Invalid command options. Please try again.');
+    }
+    if (new Set(data.options.map(entry => entry.name)).size !== data.options.length) {
+      return notice('Invalid command options. Please try again.');
+    }
+    const option = name => data.options.find(entry => entry.name === name);
     const move = option('object')?.value;
     if (!game.moves.includes(move)) return notice('Invalid move.');
     const { opponent, error } = resolveOpponent(option('opponent'), data.resolved?.users, appId);
@@ -114,22 +121,41 @@ export function createHandler(games, matches, appId, request, logger = createLog
     };
   }
 
-  return function handle({ type, data, id, member, user, token }) {
+  return function handle(interaction) {
+    const { type, data, id, member, user, token } = interaction ?? {};
     if (type === InteractionType.PING) return { response: { type: Response.PONG } };
+    if (type !== InteractionType.APPLICATION_COMMAND && type !== InteractionType.MESSAGE_COMPONENT) {
+      return notice('Unsupported interaction.');
+    }
 
     // Guild interactions nest the user under member. Direct messages supply user directly.
-    const player = (member?.user ?? user).id;
+    const player = (member?.user ?? user)?.id;
+    if (!hasText(player) || !data || typeof data !== 'object' || Array.isArray(data)) {
+      return notice('Invalid interaction. Please try again.');
+    }
     if (type === InteractionType.APPLICATION_COMMAND) {
+      if (!hasText(id) || !hasText(data.name)) return notice('Invalid command. Please try again.');
       return startChallenge(id, data, player, token);
     }
-    if (type !== InteractionType.MESSAGE_COMPONENT) return notice('Unsupported interaction.');
 
     const component = data.custom_id;
+    if (!hasText(component)) return notice('Unknown action.');
     if (component.startsWith(ACCEPT_PREFIX)) {
-      return acceptChallenge(component.slice(ACCEPT_PREFIX.length), player, token);
+      const key = component.slice(ACCEPT_PREFIX.length);
+      if (!hasText(key) || (data.component_type !== undefined && data.component_type !== Component.BUTTON)) {
+        return notice('Invalid challenge.');
+      }
+      return acceptChallenge(key, player, token);
     }
     if (component.startsWith(CHOICE_PREFIX)) {
-      return submitMove(component.slice(CHOICE_PREFIX.length), player, data.values?.[0]);
+      const key = component.slice(CHOICE_PREFIX.length);
+      if (!hasText(key) || (data.component_type !== undefined && data.component_type !== Component.STRING_SELECT)) {
+        return notice('Invalid challenge.');
+      }
+      if (!Array.isArray(data.values) || data.values.length !== 1 || !hasText(data.values[0])) {
+        return notice('Choose one move and try again.');
+      }
+      return submitMove(key, player, data.values[0]);
     }
     return notice('Unknown action.');
   };

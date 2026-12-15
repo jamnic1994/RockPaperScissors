@@ -1,10 +1,10 @@
 import 'dotenv/config';
 import express from 'express';
-import { verifyKeyMiddleware } from 'discord-interactions';
+import { interactionRoute } from './src/discord/route.js';
 import { games } from './src/games/index.js';
 import { createMatches } from './src/matches.js';
 import { createHandler } from './src/discord/interactions.js';
-import { DiscordRequest, updateMessage } from './src/discord/api.js';
+import { DiscordRequest } from './src/discord/api.js';
 import { ConfigurationError, serverConfig } from './src/config.js';
 import { createLogger } from './src/logger.js';
 
@@ -17,17 +17,7 @@ function start({ appId, publicKey, port, matches, logLevel }) {
   const rounds = createMatches(Math.random, { ...matches, debug: logger.debug });
   const handle = createHandler(games, rounds, appId, DiscordRequest, logger);
 
-  app.post('/interactions', verifyKeyMiddleware(publicKey), async (req, res) => {
-    const { response, cleanup } = handle(req.body);
-    // Acknowledge the interaction before waiting on a separate message cleanup request.
-    res.send(response);
-
-    if (cleanup) {
-      const endpoint = `webhooks/${appId}/${req.body.token}/messages/${req.body.message.id}`;
-      const operation = cleanup.method === 'DELETE' ? 'deleteInvitation' : 'clearMenu';
-      await updateMessage(DiscordRequest, endpoint, cleanup, operation, logger);
-    }
-  });
+  app.post('/interactions', interactionRoute({ appId, publicKey, handle, request: DiscordRequest, logger }));
 
   app.listen(port, () => logger.info('listening', { port }))
     .on('error', error => {
