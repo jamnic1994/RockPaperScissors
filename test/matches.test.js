@@ -5,6 +5,33 @@ import { createMatches } from '../src/matches.js';
 
 const game = games.get('challenge');
 
+test('self-challenges are disabled by default and explicit false never schedules a match', () => {
+  for (const allowSelfChallenges of [undefined, false, 'false']) {
+    const matches = createMatches(Math.random, {
+      allowSelfChallenges,
+      schedule: () => assert.fail('Rejected challenges must not schedule expiration'),
+    });
+    const result = matches.start('a', game, '1', 'rock', '1');
+    assert.match(result.error, /challenge yourself/);
+    assert.match(matches.accept('a', '1').error, /no longer active/);
+  }
+});
+
+test('enabled self-challenges share the normal deadline', () => {
+  let time = 0;
+  const matches = createMatches(Math.random, { allowSelfChallenges: true, now: () => time });
+  matches.start('a', game, '1', 'rock', '1');
+  assert.deepEqual(matches.accept('a', '1').moves, game.moves);
+  time = 300_000;
+  assert.match(matches.finish('a', '1', 'rock').error, /expired/);
+});
+
+test('invalid self-challenge settings fail at startup', () => {
+  for (const allowSelfChallenges of ['', 'TRUE', 'yes', '0', '1', null]) {
+    assert.throws(() => createMatches(Math.random, { allowSelfChallenges }), /ALLOW_SELF_CHALLENGES/);
+  }
+});
+
 test('the default deadline is five minutes from creation', () => {
   let time = 500;
   const matches = createMatches(Math.random, { now: () => time });

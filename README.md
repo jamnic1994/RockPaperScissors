@@ -4,7 +4,7 @@ Play a round of Rock Paper Scissors in Discord against the bot or another server
 
 ## How to play
 
-Choose **Rock**, **Paper** or **Scissors** in the required `object` field. The optional `opponent` field determines who plays against you.
+Choose **Rock**, **Paper** or **Scissors** in the required `object` field. Leave `opponent` empty or select this bot to play against it. For multiplayer, select another human player. Selecting another bot, an unresolved user or yourself (by default) gives you a private error without starting a round.
 
 | Example | What happens |
 | --- | --- |
@@ -37,11 +37,14 @@ PUBLIC_KEY=your_public_key
 DISCORD_TOKEN=your_bot_token
 PORT=3000
 CHALLENGE_TIMEOUT_SECONDS=300
+ALLOW_SELF_CHALLENGES=false
 ```
 
 Keep the bot token private. Git ignores `.env`. You can omit `PORT` to use the default port of `3000`.
 
 `CHALLENGE_TIMEOUT_SECONDS` is optional and defaults to 300 seconds (five minutes). Use a whole number from 1 to 840. The upper limit leaves a minute for message edits within [Discord's 15-minute interaction window](https://docs.discord.com/developers/interactions/receiving-and-responding). The server rejects invalid values at startup. Restart the server after changing this setting.
+
+For solo multiplayer testing, set `ALLOW_SELF_CHALLENGES=true` and restart the server. This lets **everyone using that bot instance** challenge themselves, including in other servers. The usual deadline still applies. Omit the setting or use `false` to disable self-challenges. Only lowercase `true` and `false` are accepted at startup.
 
 ### 3. Start the server
 

@@ -10,6 +10,7 @@ const app = express();
 const port = process.env.PORT || 3000;
 const matches = createMatches(Math.random, {
   timeoutSeconds: process.env.CHALLENGE_TIMEOUT_SECONDS,
+  allowSelfChallenges: process.env.ALLOW_SELF_CHALLENGES,
 });
 const handle = createHandler(games, matches, process.env.APP_ID, DiscordRequest);
 

@@ -8,10 +8,11 @@ import { createHandler } from '../src/discord/interactions.js';
 
 function challenge(id, name, move, opponent) {
   const options = [{ name: 'object', value: move }];
-  if (opponent) options.push({ name: 'opponent', value: opponent });
+  if (opponent !== undefined) options.push({ name: 'opponent', type: 6, value: opponent });
+  const resolved = opponent ? { users: { [opponent]: { id: opponent } } } : undefined;
   return {
     type: InteractionType.APPLICATION_COMMAND, id, member: { user: { id: '1' } },
-    data: { name, options },
+    data: { name, options, resolved },
   };
 }
 
@@ -47,6 +48,42 @@ function timedGame(request) {
   }
   return { handle, advance, timers };
 }
+
+test('invalid opponents receive private errors without creating invitations or timers', () => {
+  const { handle, timers } = timedGame();
+  const invalid = /couldn't be found/;
+  for (const [id, user, expected] of [
+    ['1', { id: '1' }, /challenge yourself/],
+    ['2', { id: '2', bot: true }, /another bot/],
+    ['2', undefined, invalid],
+    ['2', { id: '3' }, invalid],
+    ['', undefined, invalid],
+    [null, undefined, invalid],
+    [42, { id: 42 }, invalid],
+  ]) {
+    const command = challenge('a', 'challenge', 'rock', id);
+    command.data.resolved = user ? { users: { [id]: user } } : undefined;
+    const reply = handle(command);
+    assert.match(reply.response.data.content, expected);
+    assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+    assert.equal(reply.response.data.components, undefined);
+    assert.equal(reply.cleanup, undefined);
+    assert.equal(timers.size, 0);
+  }
+});
+
+test('self-test mode allows a full round but still rejects unrelated bots', () => {
+  const matches = createMatches(Math.random, { allowSelfChallenges: 'true' });
+  const handle = createHandler(games, matches, 'bot');
+  const invite = handle(challenge('self', 'challenge', 'rock', '1'));
+  const menu = handle(click('1', controlOf(invite)));
+  const result = handle(click('1', controlOf(menu), 'rock'));
+  assert.match(result.response.data.content, /Draw!/);
+
+  const command = challenge('other', 'challenge', 'rock', '2');
+  command.data.resolved.users['2'].bot = true;
+  assert.match(handle(command).response.data.content, /another bot/);
+});
 
 test('only the active reply expires automatically at the original deadline', () => {
   const edits = [];
@@ -122,7 +159,9 @@ test('expired buttons and menus return private notices without revealing moves',
 test('omitting the opponent or selecting the app plays the bot', () => {
   const handle = createHandler(games, createMatches(() => 0), 'bot');
   for (const opponent of [undefined, 'bot']) {
-    const reply = handle(challenge('a', 'challenge', 'paper', opponent));
+    const command = challenge('a', 'challenge', 'paper', opponent);
+    if (opponent) command.data.resolved.users[opponent].bot = true;
+    const reply = handle(command);
     assert.match(reply.response.data.content, /<@1> wins! Paper covers rock/);
   }
 });

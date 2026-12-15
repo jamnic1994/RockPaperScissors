@@ -6,9 +6,16 @@ function scheduleExpiration(callback, delay) {
 
 export function createMatches(random = Math.random, {
   timeoutSeconds = 300,
+  allowSelfChallenges = false,
   now = () => performance.now(),
   schedule = scheduleExpiration,
 } = {}) {
+  // Environment values are strings, including the truthy string 'false'.
+  if (![true, false, 'true', 'false'].includes(allowSelfChallenges)) {
+    throw new RangeError('ALLOW_SELF_CHALLENGES must be true or false.');
+  }
+  const selfChallengesEnabled = allowSelfChallenges === true || allowSelfChallenges === 'true';
+
   const timeoutMs = Number(timeoutSeconds) * 1000;
   // Leave a minute for delivery before Discord's 15-minute interaction window closes.
   if (!/^\d+$/.test(timeoutSeconds) || timeoutMs < 1000 || timeoutMs > 840_000) {
@@ -28,6 +35,10 @@ export function createMatches(random = Math.random, {
   function start(id, game, player, move, opponent, onExpire) {
     if (!game.moves.includes(move)) throw new RangeError('Unknown move');
     if (opponent) {
+      if (opponent === player && !selfChallengesEnabled) {
+        return { error: "You can't challenge yourself. Choose another player or leave the opponent empty to play against me." };
+      }
+
       // Acceptance shares the invitation's deadline so an unfinished menu also expires.
       pending.get(id)?.cancel();
       const match = { game, player, move, opponent, expiresAt: now() + timeoutMs, onExpire };
