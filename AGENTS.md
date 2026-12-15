@@ -34,6 +34,7 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `test/interactions.test.js` | Tests simulated bot and multiplayer rounds, opponent permissions, concurrent matches and command generation with a second strategy. |
 | `examples/` | Tutorial samples in `app.js`, `button.js`, `command.js`, `modal.js` and `selectMenu.js`. The server starts from the root `app.js`. |
 | `package.json`, `package-lock.json` | Scripts, runtime requirements and dependency versions. |
+| `.github/workflows/ci.yml` | Pull request checks for `develop` and `main` on Node.js 22, 24 and 26. |
 | `.run/` | Shared WebStorm configurations for Dev, Cloudflare Tunnel and Dev + Tunnel. Keep compound references aligned with the configuration names. |
 | `renovate.json`, `.gitignore` | Dependency update settings and Git exclusions. |
 | `README.md`, `AGENTS.md`, `LICENSE` | User setup, contributor instructions and MIT license. |
@@ -41,6 +42,8 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 ## Commands
 
 Run from the repository root.
+
+CI uses `npm ci`, checks syntax for all tracked JavaScript files and runs `npm test`. Keep the workflow read-only and independent of Discord credentials. Never start the server, launch a tunnel or register commands in CI.
 
 | Task | Command | Behaviour |
 | --- | --- | --- |

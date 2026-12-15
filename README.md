@@ -13,6 +13,12 @@ Choose **Rock**, **Paper** or **Scissors** in the required `object` field. Leave
 
 Run `npm test` after installing dependencies to check game rules and simulated Discord interactions offline. No credentials are required for tests.
 
+## Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) checks pull requests targeting `develop` or `main` on Node.js 22, 24 and 26. Each job installs locked dependencies with `npm ci`, checks every tracked JavaScript file with `node --check` and runs `npm test`. Syntax checks parse the entry points without executing them. The tests run offline without Discord credentials, a server or a tunnel.
+
+Open the pull request's **Checks** tab to see the failing Node.js version and step. To reproduce a failure, use the same Node.js version and run the failed command in a clean checkout.
+
 ## Run locally
 
 You'll need Node.js 18 or later, npm, a Discord application and a server where you can install it.
