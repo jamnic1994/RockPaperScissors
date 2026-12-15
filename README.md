@@ -13,6 +13,12 @@ Choose **Rock**, **Paper** or **Scissors** in the required `object` field. Leave
 
 Run `npm test` after installing dependencies to check game rules and simulated Discord interactions offline. No credentials are required for tests.
 
+## Continuous integration
+
+[GitHub Actions](.github/workflows/ci.yml) checks pull requests targeting `develop` or `main` on Node.js 22, 24 and 26. Each job installs locked dependencies with `npm ci`, checks every tracked JavaScript file with `node --check` and runs `npm test`. Syntax checks parse the entry points without executing them. The tests run offline without Discord credentials, a server or a tunnel.
+
+Open the pull request's **Checks** tab to see the failing Node.js version and step. To reproduce a failure, use the same Node.js version and run the failed command in a clean checkout.
+
 ## Run locally
 
 You'll need Node.js 18 or later, npm, a Discord application and a server where you can install it.
@@ -36,6 +42,7 @@ APP_ID=your_application_id
 PUBLIC_KEY=your_public_key
 DISCORD_TOKEN=your_bot_token
 PORT=3000
+LOG_LEVEL=INFO
 CHALLENGE_TIMEOUT_SECONDS=300
 ALLOW_SELF_CHALLENGES=false
 ```
@@ -46,25 +53,78 @@ Keep the bot token private. Git ignores `.env`. You can omit `PORT` to use the d
 
 For solo multiplayer testing, set `ALLOW_SELF_CHALLENGES=true` and restart the server. This lets **everyone using that bot instance** challenge themselves, including in other servers. The usual deadline still applies. Omit the setting or use `false` to disable self-challenges. Only lowercase `true` and `false` are accepted at startup.
 
-### 3. Start the server
+Both entry points check that `APP_ID` is a positive decimal Discord ID, `DISCORD_TOKEN` is non-empty and `LOG_LEVEL` is valid. The server also requires a 64-character hexadecimal `PUBLIC_KEY` and a port from 1 to 65535. Invalid settings stop startup with a nonzero exit code and a diagnostic naming the setting. These checks cannot verify credentials with Discord.
 
-```sh
-npm start
+### Logging
+
+`npm run dev` prints readable console lines when `NODE_ENV` is unset. Set `NODE_ENV=development` to use this format with other launch commands. Production (`NODE_ENV=production`) always uses JSON lines, as does `npm start` by default. Both formats include UTC timestamps. Choose an uppercase `LOG_LEVEL` and restart to change the minimum severity.
+
+With `LOG_LEVEL=DEBUG`, a completed multiplayer round in development looks like this:
+
+```text
+[2026-12-15T12:00:00.000Z] [DEBUG] Challenge created
+[2026-12-15T12:00:04.000Z] [DEBUG] Challenge accepted
+[2026-12-15T12:00:06.000Z] [DEBUG] Move submitted
+[2026-12-15T12:00:06.001Z] [DEBUG] Expiration timer cancelled
+[2026-12-15T12:00:06.001Z] [DEBUG] Match completed
 ```
 
-For development, use `npm run dev` to restart the server automatically when files change.
+Expired rounds emit `Challenge expired`. Solo rounds emit `Bot match completed`. These events describe local match state and omit player identities, moves and interaction IDs.
+
+| Minimum level | Events included |
+| --- | --- |
+| `DEBUG` | Configuration validation success, match lifecycle events and all events below |
+| `INFO` (default) | Server startup, successful command registration, warnings and errors |
+| `WARN` | Failed Discord message cleanup or expiration edits and errors |
+| `ERROR` | Invalid configuration, startup failures, unexpected interaction failures, failed registration and Discord cleanup responses with HTTP 400 or 401 |
+
+#### Interaction errors
+
+The server verifies Discord signatures before processing gameplay. Unsigned requests receive HTTP 401. The route limits uncompressed request bodies to 1 MiB and rejects malformed signed JSON with HTTP 400.
+
+Malformed commands and stale controls receive private notices. Unexpected failures before acknowledgement return a generic private reply when possible. After acknowledgement, the server logs failures without sending another reply. Logs omit request payloads, player moves and exception details.
+
+#### Discord request failures
+
+Outbound REST requests have a five-second timeout and no automatic retries. A timeout can occur after Discord has applied the change. Check the result before repeating a registration. Registration failures exit with a nonzero status.
+
+Message cleanup and expiration edits are best effort. An already deleted message (Discord code `10008` with HTTP 404) needs no further action. Other failures leave the match state unchanged and produce a warning or error. Diagnostics identify the operation and failure category, plus the HTTP status when available. For HTTP 429, a numeric `Retry-After` header is logged as `retryAfterSeconds`.
+
+### 3. Start local development
+
+For live Discord testing, install [Cloudflare's cloudflared CLI](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/). On Windows, run the following command in PowerShell, then reopen WebStorm and your terminal so they pick up the new PATH.
+
+```powershell
+winget install --id Cloudflare.cloudflared --exact
+```
+
+Run `npm run tunnel -- --version` to check the installation without opening a tunnel. The launcher checks PATH first, then the standard Windows Program Files locations. A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) gives your local server a temporary public HTTPS address without an account. Use it only for development. Offline tests and local bot startup do not require a tunnel.
+
+Choose one configuration in WebStorm's **Run** dropdown or use the equivalent terminal commands.
+
+| WebStorm configuration | Terminal | When to use it |
+| --- | --- | --- |
+| **Rock Paper Scissors - Dev** | `npm run dev` | Start the bot with tests and automatic restarts. |
+| **Rock Paper Scissors - Cloudflare Tunnel** | `npm run tunnel` | Expose port 3000 when the bot is already running. |
+| **Rock Paper Scissors - Dev + Tunnel** | Run the two commands above in separate terminals | Start both processes together when neither is running. |
+
+The compound configuration starts both processes in parallel. The tunnel can become public before the tests finish, so make sure no other service is using port 3000. Wait for both the bot and the tunnel to be ready before saving the Discord endpoint.
+
+Nodemon runs `npm test` before every development startup. Editing `app.js` or a JavaScript file under `src/` or `test/` restarts the cycle. Enter `rs` to restart manually. If tests fail, the bot stays offline while nodemon waits for a change or another `rs`. Each restart clears pending matches. Production startup (`npm start`) is unchanged.
 
 ### 4. Connect Discord to your local server
 
-The Express server receives signed HTTP requests at `POST /interactions`. Discord needs a public HTTPS URL to reach it. For local development, you can run [ngrok](https://ngrok.com/) in a second terminal while the server is running.
+1. Copy the generated `https://…trycloudflare.com` URL from the tunnel's Run tab or terminal.
+2. In the [Discord Developer Portal](https://discord.com/developers/applications), open your application's **General Information** page.
+3. Append `/interactions` to the URL, for example `https://example.trycloudflare.com/interactions`. Paste it into **Interactions Endpoint URL** and click **Save Changes**. Express verifies signed requests at `POST /interactions`.
 
-```sh
-ngrok http 3000
-```
+Update the endpoint whenever the tunnel URL changes. Restarting only the bot leaves the tunnel running. When finished, stop the tunnel and bot in their WebStorm Run tabs or press **Ctrl+C** in each terminal. If tests fail, the tunnel can still be running.
 
-If you changed `PORT`, use the same port for the tunnel. Append `/interactions` to the HTTPS forwarding URL and save it as the application's **Interactions Endpoint URL** in the Developer Portal.
+#### Troubleshooting
 
-For example, if the tunnel forwards `https://example.ngrok.app`, enter `https://example.ngrok.app/interactions`. Update this setting whenever the forwarding URL changes.
+- **Custom port or HTTP 502** — Check the bot is listening on the tunnel's port. The shared tunnel uses `http://127.0.0.1:3000`. For another `PORT`, start **Dev** alone and run `cloudflared tunnel --url http://127.0.0.1:4000` in a terminal, substituting your port.
+- **Discord cannot validate the endpoint** — Check the current tunnel hostname and the `/interactions` suffix. Allow time for DNS to resolve, then retry. An unsigned POST returning HTTP 401 is expected.
+- **EADDRINUSE** — Stop the duplicate server or start only the tunnel if the bot is already running.
 
 ### 5. Register the command
 
@@ -93,6 +153,7 @@ The bot uses the Strategy pattern for games in which two players each choose one
 | [Match service](src/matches.js) | Chooses bot moves, tracks invitations by interaction ID and checks who can play. |
 | [Discord adapter](src/discord/) | Builds command definitions, translates interactions into match operations, formats replies and sends REST requests. |
 | [app.js](app.js) and [commands.js](commands.js) | Start the HTTP server and deploy global commands, respectively. |
+| [Configuration](src/config.js) and [logger](src/logger.js) | Validate supplied settings and emit structured diagnostics with approved fields. |
 
 ### Add a simultaneous-choice game
 

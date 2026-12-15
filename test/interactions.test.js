@@ -25,6 +25,37 @@ function click(user, control, move) {
 
 const controlOf = reply => reply.response.data.components[0].components[0];
 
+test('malformed commands and controls return private notices without touching matches', () => {
+  const unexpected = () => assert.fail('Malformed input reached the match service');
+  const matches = { start: unexpected, accept: unexpected, finish: unexpected };
+  const handle = createHandler(games, matches, 'bot');
+  const command = challenge('a', 'challenge', 'rock');
+  const button = click('2', { custom_id: 'accept_button_a' });
+  const menu = click('2', { custom_id: 'select_choice_a' }, 'rock');
+  const move = command.data.options[0];
+  const invalid = [
+    null, undefined, {}, { type: 999 }, { ...command, data: null },
+    { ...command, member: {} }, { ...button, user: null }, { ...command, id: '' },
+    ...[undefined, {}, [], [null], [move, move]].map(options => ({
+      ...command, data: { ...command.data, options },
+    })),
+    ...[null, 123, '', 'accept_button_', 'select_choice_', 'unknown'].map(custom_id => ({
+      ...button, data: { custom_id },
+    })),
+    { ...button, data: { ...button.data, component_type: 3 } },
+    { ...menu, data: { ...menu.data, component_type: 2 } },
+    ...[undefined, 'rock', [], [null], ['rock', 'paper']].map(values => ({
+      ...menu, data: { ...menu.data, values },
+    })),
+  ];
+  for (const interaction of invalid) {
+    const reply = handle(interaction);
+    assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+    assert.equal(reply.response.data.components, undefined);
+    assert.equal(reply.cleanup, undefined);
+  }
+});
+
 function timedGame(request) {
   let time = 0;
   const timers = new Map();
@@ -125,14 +156,15 @@ test('only the active reply expires automatically at the original deadline', () 
 });
 
 test('failed automatic edits leave the match expired and log only a safe message', async t => {
-  const log = t.mock.method(console, 'error', () => {});
+  const log = t.mock.method(console, 'warn', () => {});
   const { handle, advance } = timedGame(async () => { throw new Error('private details'); });
   const button = controlOf(handle(challenge('a', 'challenge', 'rock', '2')));
   advance(15_000);
   await Promise.resolve();
-  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
-    ['Could not update an expired challenge message.'],
-  ]);
+  assert.equal(log.mock.callCount(), 1);
+  const [line] = log.mock.calls[0].arguments;
+  assert.doesNotMatch(line, /private details|webhooks/);
+  assert.equal(JSON.parse(line).message, 'Could not update an expired challenge message.');
   const reply = handle(click('2', button));
   assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
   assert.match(reply.response.data.content, /expired/);

@@ -5,6 +5,49 @@ import { createMatches } from '../src/matches.js';
 
 const game = games.get('challenge');
 
+test('only successful transitions emit lifecycle events, without match details', () => {
+  const calls = [];
+  const matches = createMatches(() => 0, { debug: (...args) => calls.push(args) });
+  matches.start('solo', game, '1', 'rock');
+  matches.start('invalid', game, '1', 'rock', '1');
+  matches.start('a', game, '1', 'rock', '2');
+  matches.accept('a', '3');
+  matches.accept('a', '2');
+  matches.accept('a', '2');
+  matches.finish('a', '2', 'invalid');
+  matches.finish('a', '2', 'paper');
+  matches.finish('a', '2', 'paper');
+  assert.deepEqual(calls, [
+    ['botMatchCompleted'], ['challengeCreated'], ['challengeAccepted'],
+    ['moveSubmitted'], ['timerCancelled'], ['matchCompleted'],
+  ]);
+});
+
+test('timer and late-click expiration each emit one event and no completion', () => {
+  let time = 0;
+  const timers = [];
+  const events = [];
+  const matches = createMatches(Math.random, {
+    now: () => time,
+    debug: event => events.push(event),
+    schedule(callback) {
+      timers.push(callback);
+      return () => {};
+    },
+  });
+  matches.start('a', game, '1', 'paper', '2');
+  matches.start('b', game, '1', 'paper', '2');
+  matches.accept('b', '2');
+  time = 300_000;
+  timers[0]();
+  matches.accept('a', '2');
+  matches.finish('b', '2', 'rock');
+  timers[1]();
+  assert.deepEqual(events, [
+    'challengeCreated', 'challengeCreated', 'challengeAccepted', 'challengeExpired', 'challengeExpired',
+  ]);
+});
+
 test('self-challenges are disabled by default and explicit false never schedules a match', () => {
   for (const allowSelfChallenges of [undefined, false, 'false']) {
     const matches = createMatches(Math.random, {

@@ -15,19 +15,27 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 
 | Path | Purpose |
 | --- | --- |
-| `app.js` | Express entry point, signature verification and Discord message cleanup. |
+| `app.js` | Express entry point and interaction route setup. |
+| `src/discord/route.js` | Raw request handling, Discord signature verification, acknowledgement, cleanup and route error handling. |
+| `test/route.test.js` | Exercises Express middleware offline with synthetic signed requests and an in-memory response. |
 | `commands.js` | Deploys global commands immediately on import. |
+| `src/config.js` | Validates server, registration and match options from explicit inputs. |
+| `src/logger.js` | Filters structured events by severity and permits only approved diagnostic fields. |
+| `test/config.test.js`, `test/logger.test.js` | Check startup settings, log levels and sensitive data exclusion using synthetic inputs. |
 | `src/games/index.js` | Maps slash command names to game strategies for registration and play. |
 | `src/games/rock-paper-scissors.js` | Pure move definitions and scoring. |
 | `src/matches.js` | Bot move selection, opponent checks, multiplayer deadlines and expired match removal. |
 | `src/discord/commands.js` | Builds slash command payloads from the game registry without deploying them. |
 | `src/discord/interactions.js` | Routes commands and component interactions, calls the match service and formats replies. |
-| `src/discord/api.js` | Sends Discord REST requests. |
+| `src/discord/api.js` | Bounds Discord REST requests, classifies failures and handles message cleanup errors. |
+| `test/api.test.js` | Exercises synthetic HTTP responses, network failures, timeouts and cleanup diagnostics. |
 | `test/games.test.js` | Checks all nine ordered Rock Paper Scissors move pairs and invalid move rejection. |
 | `test/matches.test.js` | Tests self-challenge policy, configuration, deadlines and cleanup using an injected clock. |
 | `test/interactions.test.js` | Tests simulated bot and multiplayer rounds, opponent permissions, concurrent matches and command generation with a second strategy. |
 | `examples/` | Tutorial samples in `app.js`, `button.js`, `command.js`, `modal.js` and `selectMenu.js`. The server starts from the root `app.js`. |
 | `package.json`, `package-lock.json` | Scripts, runtime requirements and dependency versions. |
+| `.github/workflows/ci.yml` | Pull request checks for `develop` and `main` on Node.js 22, 24 and 26. |
+| `.run/` | Shared WebStorm configurations for Dev, Cloudflare Tunnel and Dev + Tunnel. Keep compound references aligned with the configuration names. |
 | `renovate.json`, `.gitignore` | Dependency update settings and Git exclusions. |
 | `README.md`, `AGENTS.md`, `LICENSE` | User setup, contributor instructions and MIT license. |
 
@@ -35,19 +43,37 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 
 Run from the repository root.
 
+CI uses `npm ci`, checks syntax for all tracked JavaScript files and runs `npm test`. Keep the workflow read-only and independent of Discord credentials. Never start the server, launch a tunnel or register commands in CI.
+
 | Task | Command | Behaviour |
 | --- | --- | --- |
 | Install | `npm ci` | Installs locked dependencies. |
 | Run | `npm start` | Runs `node app.js` on `PORT` (default 3000). |
-| Develop | `npm run dev` | Runs `nodemon app.js` with automatic restarts. |
+| Develop | `npm run dev` | WebStorm's **Rock Paper Scissors - Dev** launches nodemon. Each launch and restart requires `npm test` to pass. It watches `app.js` and JavaScript under `src/` and `test/`. Enter `rs` to retry manually. |
+| Live Discord tunnel | `npm run tunnel` | `scripts/tunnel.js` looks for cloudflared on PATH and in Windows Program Files. Use only for requested live testing on port 3000. Check installation offline with `npm run tunnel -- --version`. |
 | Check syntax offline | `node --check app.js` and `node --check commands.js` | Parses the entry points without executing them. Run `node --check` separately for each changed file under `src/` and `test/`. |
 | Run all tests offline | `npm test` | Runs `node --test` without loading runtime configuration, starting the server or registering commands. |
 | Check game rules | `node --test test/games.test.js` | Runs only the scoring and invalid move tests. |
+| Check configuration and logging | `node --test test/config.test.js test/logger.test.js` | Tests validators and captured JSON logs offline. |
 | Check match rules | `node --test test/matches.test.js` | Exercises self-challenge validation and deadlines without real-time delays. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
+| Check interaction route | `node --test test/route.test.js` | Tests verification and failure handling without listening on a port. |
+| Check REST failures | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
 | Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
+
+For live tests, WebStorm's **Rock Paper Scissors - Dev + Tunnel** starts the two processes in parallel. Verify the port is free first. Use the temporary HTTPS URL plus `/interactions` in Discord. Stop the tunnel separately when finished, even if the bot failed to start. Offline tests must never launch a tunnel.
+
+## Configuration and logging
+
+Keep request bytes intact until Discord signature verification. Forward asynchronous failures to the Express 4 route error handler. Only send private fallback replies for verified interactions before acknowledgement. Never send a second response or forward raw errors to logs.
+
+Keep the five-second REST timeout in `src/discord/api.js`. Do not automatically retry writes. Only suppress HTTP 404 with Discord code `10008` during message cleanup. Use `failureFields` for approved diagnostics and inject synthetic transports with `createDiscordRequest` in offline tests.
+
+Use the same approved log entry for readable development output and production JSON. Explicit `NODE_ENV=production` overrides the `npm run dev` formatting default. Inject the debug callback into the match service and emit only fixed event names without match data.
+
+Keep validators independent of runtime environment access. Registration only needs the shared settings. Use fixed events in `src/logger.js` and test any new diagnostic fields with synthetic inputs. Never pass arbitrary error messages, stack traces, URLs, configuration objects, payloads or player moves to the logger. `LOG_LEVEL` defaults to `INFO` and accepts `DEBUG`, `INFO`, `WARN` or `ERROR`.
 
 ## Working on game rules
 
