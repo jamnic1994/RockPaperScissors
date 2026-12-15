@@ -15,7 +15,9 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 
 | Path | Purpose |
 | --- | --- |
-| `app.js` | Express entry point, signature verification and Discord message cleanup. |
+| `app.js` | Express entry point and interaction route setup. |
+| `src/discord/route.js` | Raw request handling, Discord signature verification, acknowledgement, cleanup and route error handling. |
+| `test/route.test.js` | Exercises Express middleware offline with synthetic signed requests and an in-memory response. |
 | `commands.js` | Deploys global commands immediately on import. |
 | `src/config.js` | Validates server, registration and match options from explicit inputs. |
 | `src/logger.js` | Filters structured events by severity and permits only approved diagnostic fields. |
@@ -52,6 +54,7 @@ Run from the repository root.
 | Check configuration and logging | `node --test test/config.test.js test/logger.test.js` | Tests validators and captured JSON logs offline. |
 | Check match rules | `node --test test/matches.test.js` | Exercises self-challenge validation and deadlines without real-time delays. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
+| Check interaction route | `node --test test/route.test.js` | Tests verification and failure handling without listening on a port. |
 | Check REST failures | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
 | Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
@@ -60,6 +63,8 @@ Run registration only for initial setup or intentional command changes. Never im
 For live tests, WebStorm's **Rock Paper Scissors - Dev + Tunnel** starts the two processes in parallel. Verify the port is free first. Use the temporary HTTPS URL plus `/interactions` in Discord. Stop the tunnel separately when finished, even if the bot failed to start. Offline tests must never launch a tunnel.
 
 ## Configuration and logging
+
+Keep request bytes intact until Discord signature verification. Forward asynchronous failures to the Express 4 route error handler. Only send private fallback replies for verified interactions before acknowledgement. Never send a second response or forward raw errors to logs.
 
 Keep the five-second REST timeout in `src/discord/api.js`. Do not automatically retry writes. Only suppress HTTP 404 with Discord code `10008` during message cleanup. Use `failureFields` for approved diagnostics and inject synthetic transports with `createDiscordRequest` in offline tests.
 
