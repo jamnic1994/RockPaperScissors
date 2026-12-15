@@ -42,7 +42,7 @@ Run from the repository root.
 | --- | --- | --- |
 | Install | `npm ci` | Installs locked dependencies. |
 | Run | `npm start` | Runs `node app.js` on `PORT` (default 3000). |
-| Develop | `npm run dev` | Runs `nodemon app.js` with automatic restarts. |
+| Develop | `npm run dev` | WebStorm's shared `.run/Development.run.xml` launches this script. Nodemon gates every launch and restart on `npm test` passing. It watches `app.js` and JavaScript under `src/` and `test/`. Enter `rs` to retry manually. |
 | Check syntax offline | `node --check app.js` and `node --check commands.js` | Parses the entry points without executing them. Run `node --check` separately for each changed file under `src/` and `test/`. |
 | Run all tests offline | `npm test` | Runs `node --test` without loading runtime configuration, starting the server or registering commands. |
 | Check game rules | `node --test test/games.test.js` | Runs only the scoring and invalid move tests. |
