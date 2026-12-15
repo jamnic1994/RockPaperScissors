@@ -10,6 +10,7 @@
   },
   "scripts": {
     "start": "node app.js",
+    "tunnel": "node scripts/tunnel.js",
     "register": "node commands.js",
     "dev": "nodemon --watch app.js --watch src --watch test --ext js --exec \"npm test && node app.js\"",
     "test": "node --test"
