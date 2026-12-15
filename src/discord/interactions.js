@@ -17,6 +17,22 @@ function message(content, control, ephemeral = false) {
 
 const notice = text => message(text, null, true);
 
+function resolveOpponent(option, users, appId) {
+  // Only an omitted opponent or this application selects bot play.
+  if (!option) return {};
+  const id = option.value;
+  if (id && id === appId) return {};
+
+  const user = users?.[id];
+  if (typeof id !== 'string' || !id.trim() || user?.id !== id) {
+    return { error: "That player couldn't be found. Please select another opponent." };
+  }
+  if (user.bot) {
+    return { error: "You can't challenge another bot. Choose a player or leave the opponent empty to play against me." };
+  }
+  return { opponent: id };
+}
+
 function result(players, moves, { winner, verb }) {
   const choices = players.map((player, i) => `${player} chose **${moves[i]}**.`);
   if (winner === null) return message([...choices, '', 'Draw!'].join('\n'));
@@ -48,16 +64,16 @@ export function createHandler(games, matches, appId, request) {
   function startChallenge(id, data, player, token) {
     const game = games.get(data.name);
     if (!game) return notice('Unknown game.');
-    const option = name => data.options?.find(entry => entry.name === name)?.value;
-    const move = option('object');
+    const option = name => data.options?.find(entry => entry.name === name);
+    const move = option('object')?.value;
     if (!game.moves.includes(move)) return notice('Invalid move.');
-    const target = option('opponent');
-    // Selecting this application explicitly follows the same path as omitting the opponent.
-    const opponent = target === appId ? undefined : target;
+    const { opponent, error } = resolveOpponent(option('opponent'), data.resolved?.users, appId);
+    if (error) return notice(error);
     const onExpire = opponent
       ? expirationEdit(token, `Challenge expired. <@${opponent}> did not accept <@${player}>'s challenge in time.`)
       : undefined;
     const round = matches.start(id, game, player, move, opponent, onExpire);
+    if (round?.error) return notice(round.error);
     if (round) {
       return result([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome);
     }
