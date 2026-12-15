@@ -3,6 +3,7 @@ import {
   MessageComponentTypes as Component, ButtonStyleTypes,
 } from 'discord-interactions';
 import { label } from './commands.js';
+import { createLogger } from '../logger.js';
 
 // Component interactions have their own IDs. Carry the original command ID in each control.
 const ACCEPT_PREFIX = 'accept_button_';
@@ -42,7 +43,7 @@ function result(players, moves, { winner, verb }) {
   return message([...choices, '', summary].join('\n'));
 }
 
-export function createHandler(games, matches, appId, request) {
+export function createHandler(games, matches, appId, request, logger = createLogger()) {
   // Each reply, including the private menu, belongs to the interaction that created it.
   // Retain only its edit endpoint until the round finishes or changes phase.
   function expirationEdit(token, content) {
@@ -56,7 +57,7 @@ export function createHandler(games, matches, appId, request) {
         });
       } catch {
         // Request errors can include sensitive webhook URLs.
-        console.error('Could not update an expired challenge message.');
+        logger.warn('expirationFailed');
       }
     };
   }
