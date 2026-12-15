@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { games } from '../src/games/index.js';
+import { createMatches } from '../src/matches.js';
+
+const game = games.get('challenge');
+
+test('the default deadline is five minutes from creation', () => {
+  let time = 500;
+  const matches = createMatches(Math.random, { now: () => time });
+  matches.start('a', game, '1', 'rock', '2');
+  matches.start('b', game, '1', 'rock', '2');
+
+  time += 299_999;
+  assert.deepEqual(matches.accept('a', '2').moves, game.moves);
+  assert.deepEqual(matches.finish('a', '2', 'rock').outcome, { winner: null });
+  time += 1;
+  assert.match(matches.accept('b', '2').error, /expired/);
+  assert.equal(matches.removeExpired(), 0);
+});
+
+test('accepting just before the deadline does not extend it', () => {
+  let time = 0;
+  const matches = createMatches(Math.random, { timeoutSeconds: '2', now: () => time });
+  matches.start('a', game, '1', 'paper', '2');
+  time = 1999;
+  assert.deepEqual(matches.accept('a', '2').moves, game.moves);
+  time = 2000;
+  assert.match(matches.finish('a', '2', 'rock').error, /expired/);
+  assert.equal(matches.removeExpired(), 0);
+});
+
+test('cleanup removes unanswered and accepted invitations while preserving newer rounds', () => {
+  let time = 0;
+  const matches = createMatches(Math.random, { timeoutSeconds: 1, now: () => time });
+  matches.start('a', game, '1', 'rock', '2');
+  matches.start('b', game, '1', 'rock', '2');
+  matches.accept('b', '2');
+  time = 500;
+  matches.start('c', game, '1', 'rock', '2');
+
+  time = 1000;
+  assert.equal(matches.removeExpired(), 2);
+  assert.equal(matches.removeExpired(), 0);
+  assert.match(matches.accept('a', '2').error, /no longer active/);
+  assert.match(matches.finish('b', '2', 'paper').error, /no longer active/);
+  assert.deepEqual(matches.accept('c', '2').moves, game.moves);
+  assert.equal(matches.finish('c', '2', 'paper').outcome.winner, 1);
+});
+
+test('invalid timeout configuration fails at startup', () => {
+  for (const timeoutSeconds of ['', '0', '-1', '1.5', '30s', 'Infinity', '841', '9007199254740991']) {
+    assert.throws(() => createMatches(Math.random, { timeoutSeconds }), /CHALLENGE_TIMEOUT_SECONDS/);
+  }
+});

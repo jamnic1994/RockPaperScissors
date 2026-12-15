@@ -36,9 +36,12 @@ APP_ID=your_application_id
 PUBLIC_KEY=your_public_key
 DISCORD_TOKEN=your_bot_token
 PORT=3000
+CHALLENGE_TIMEOUT_SECONDS=300
 ```
 
 Keep the bot token private. Git ignores `.env`. You can omit `PORT` to use the default port of `3000`.
+
+`CHALLENGE_TIMEOUT_SECONDS` is optional and defaults to 300 seconds (five minutes). Use a whole number from 1 to 840. The upper limit leaves a minute for message edits within [Discord's 15-minute interaction window](https://docs.discord.com/developers/interactions/receiving-and-responding). The server rejects invalid values at startup. Restart the server after changing this setting.
 
 ### 3. Start the server
 
@@ -73,7 +76,9 @@ Run registration once during setup and again when command definitions change. To
 ## Multiplayer limitations
 
 - Only the invited player can accept and submit a move. If a challenge is no longer active, start another round.
-- Pending challenges live in memory and have no timeout. Restarting the server clears them, including during development reloads. The bot does not save scores or match history.
+- Multiplayer challenges expire five minutes after creation by default. Accepting does not restart the clock. The opponent must submit a move before the deadline. Bot rounds are unaffected.
+- At the deadline, the bot replaces the public invitation or the opponent's private menu with an expiration notice and removes the controls. The challenger's move stays hidden. If Discord cannot update the message, clicking a stale control still gives a private notice.
+- Restarting the server clears pending challenges, including during development reloads. The bot does not save scores or match history.
 
 ## Architecture and adding games
 

@@ -8,7 +8,10 @@ import { DiscordRequest } from './src/discord/api.js';
 
 const app = express();
 const port = process.env.PORT || 3000;
-const handle = createHandler(games, createMatches(), process.env.APP_ID);
+const matches = createMatches(Math.random, {
+  timeoutSeconds: process.env.CHALLENGE_TIMEOUT_SECONDS,
+});
+const handle = createHandler(games, matches, process.env.APP_ID, DiscordRequest);
 
 app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async (req, res) => {
   const { response, cleanup } = handle(req.body);

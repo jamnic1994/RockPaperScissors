@@ -24,6 +24,101 @@ function click(user, control, move) {
 
 const controlOf = reply => reply.response.data.components[0].components[0];
 
+function timedGame(request) {
+  let time = 0;
+  const timers = new Map();
+  const matches = createMatches(Math.random, {
+    timeoutSeconds: 15,
+    now: () => time,
+    schedule(callback, delay) {
+      timers.set(callback, time + delay);
+      return () => timers.delete(callback);
+    },
+  });
+  const handle = createHandler(games, matches, 'bot', request);
+  function advance(ms) {
+    time += ms;
+    for (const [callback, deadline] of timers) {
+      if (time >= deadline) {
+        timers.delete(callback);
+        callback();
+      }
+    }
+  }
+  return { handle, advance, timers };
+}
+
+test('only the active reply expires automatically at the original deadline', () => {
+  const edits = [];
+  const { handle, advance, timers } = timedGame((path, edit) => edits.push({ path, edit }));
+  function invite(id) {
+    return controlOf(handle({ ...challenge(id, 'challenge', 'paper', '2'), token: id }));
+  }
+  const unanswered = invite('invitation');
+  const accepted = invite('accepted');
+  const completed = invite('completed');
+  advance(10_000);
+  handle({ ...click('3', unanswered), token: 'denied' });
+  const menu = controlOf(handle({ ...click('2', accepted), token: 'private-menu' }));
+  handle({ ...click('2', accepted), token: 'duplicate' });
+  const other = controlOf(handle(click('2', completed)));
+  handle(click('2', other, 'rock'));
+  handle(challenge('bot-round', 'challenge', 'rock'));
+  assert.equal(timers.size, 2);
+
+  advance(4999);
+  assert.equal(edits.length, 0);
+  advance(1);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(edits.map(entry => entry.path), [
+    'webhooks/bot/invitation/messages/@original',
+    'webhooks/bot/private-menu/messages/@original',
+  ]);
+  assert.match(edits[0].edit.body.content, /did not accept/);
+  assert.match(edits[1].edit.body.content, /did not submit/);
+  for (const { edit } of edits) {
+    assert.equal(edit.method, 'PATCH');
+    assert.deepEqual(edit.body.components, []);
+    assert.deepEqual(edit.body.allowed_mentions.parse, []);
+    assert.doesNotMatch(edit.body.content, /paper/i);
+  }
+  assert.match(handle(click('2', menu, 'rock')).response.data.content, /expired/);
+  advance(15_000);
+  assert.equal(edits.length, 2);
+});
+
+test('failed automatic edits leave the match expired and log only a safe message', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const { handle, advance } = timedGame(async () => { throw new Error('private details'); });
+  const button = controlOf(handle(challenge('a', 'challenge', 'rock', '2')));
+  advance(15_000);
+  await Promise.resolve();
+  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
+    ['Could not update an expired challenge message.'],
+  ]);
+  const reply = handle(click('2', button));
+  assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+  assert.match(reply.response.data.content, /expired/);
+});
+
+test('expired buttons and menus return private notices without revealing moves', () => {
+  let time = 0;
+  const matches = createMatches(Math.random, { timeoutSeconds: 1, now: () => time });
+  const handle = createHandler(games, matches, 'bot');
+  const button = controlOf(handle(challenge('a', 'challenge', 'paper', '2')));
+  const other = controlOf(handle(challenge('b', 'challenge', 'paper', '2')));
+  const menu = controlOf(handle(click('2', other)));
+
+  time = 1001;
+  for (const interaction of [click('2', button), click('2', menu, 'rock')]) {
+    const reply = handle(interaction);
+    assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+    assert.match(reply.response.data.content, /expired/);
+    assert.doesNotMatch(reply.response.data.content, /paper|rock/i);
+    assert.equal(reply.cleanup, undefined);
+  }
+});
+
 test('omitting the opponent or selecting the app plays the bot', () => {
   const handle = createHandler(games, createMatches(() => 0), 'bot');
   for (const opponent of [undefined, 'bot']) {
