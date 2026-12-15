@@ -70,7 +70,13 @@ Expired rounds emit `Challenge expired`. Solo rounds emit `Bot match completed`.
 | `DEBUG` | Configuration validation success, match lifecycle events and all events below |
 | `INFO` (default) | Server startup, successful command registration, warnings and errors |
 | `WARN` | Failed Discord message cleanup or expiration edits and errors |
-| `ERROR` | Invalid configuration, startup failures and failed registration |
+| `ERROR` | Invalid configuration, startup failures, failed registration and Discord cleanup responses with HTTP 400 or 401 |
+
+#### Discord request failures
+
+Outbound REST requests have a five-second timeout and no automatic retries. A timeout can occur after Discord has applied the change. Check the result before repeating a registration. Registration failures exit with a nonzero status.
+
+Message cleanup and expiration edits are best effort. An already deleted message (Discord code `10008` with HTTP 404) needs no further action. Other failures leave the match state unchanged and produce a warning or error. Diagnostics identify the operation and failure category, plus the HTTP status when available. For HTTP 429, a numeric `Retry-After` header is logged as `retryAfterSeconds`.
 
 ### 3. Start the server
 

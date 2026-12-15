@@ -4,7 +4,7 @@ import { verifyKeyMiddleware } from 'discord-interactions';
 import { games } from './src/games/index.js';
 import { createMatches } from './src/matches.js';
 import { createHandler } from './src/discord/interactions.js';
-import { DiscordRequest } from './src/discord/api.js';
+import { DiscordRequest, updateMessage } from './src/discord/api.js';
 import { ConfigurationError, serverConfig } from './src/config.js';
 import { createLogger } from './src/logger.js';
 
@@ -24,11 +24,8 @@ function start({ appId, publicKey, port, matches, logLevel }) {
 
     if (cleanup) {
       const endpoint = `webhooks/${appId}/${req.body.token}/messages/${req.body.message.id}`;
-      try {
-        await DiscordRequest(endpoint, cleanup);
-      } catch {
-        logger.warn('cleanupFailed');
-      }
+      const operation = cleanup.method === 'DELETE' ? 'deleteInvitation' : 'clearMenu';
+      await updateMessage(DiscordRequest, endpoint, cleanup, operation, logger);
     }
   });
 

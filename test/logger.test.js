@@ -2,6 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createLogger } from '../src/logger.js';
 
+test('Discord diagnostic fields must be approved values on a Discord failure event', () => {
+  const { logger, entries } = capture();
+  logger.error('registrationFailed', {
+    operation: 'private', kind: 'private', status: 999, retryAfterSeconds: 5,
+  });
+  logger.warn('cleanupFailed', { status: 429, retryAfterSeconds: 'private' });
+  logger.error('startupFailed', { operation: 'clearMenu', kind: 'network', status: 403 });
+  assert.deepEqual(entries.map(({ level, timestamp, message, ...fields }) => fields), [
+    {}, { status: 429 }, {},
+  ]);
+});
+
 test('development formats the same safe fields and retains severity filtering', () => {
   for (const runtime of [{ npmScript: 'dev' }, { nodeEnv: 'development' }]) {
     const lines = [];
