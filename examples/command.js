@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import { InteractionType, InteractionResponseType, verifyKeyMiddleware } from 'discord-interactions';
-import { DiscordRequest } from '../utils.js';
+import { DiscordRequest } from '../src/discord/api.js';
 
 // Create and configure express app
 const app = express();
