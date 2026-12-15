@@ -32,6 +32,7 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `test/interactions.test.js` | Tests simulated bot and multiplayer rounds, opponent permissions, concurrent matches and command generation with a second strategy. |
 | `examples/` | Tutorial samples in `app.js`, `button.js`, `command.js`, `modal.js` and `selectMenu.js`. The server starts from the root `app.js`. |
 | `package.json`, `package-lock.json` | Scripts, runtime requirements and dependency versions. |
+| `.run/` | Shared WebStorm configurations for Dev, Cloudflare Tunnel and Dev + Tunnel. Keep compound references aligned with the configuration names. |
 | `renovate.json`, `.gitignore` | Dependency update settings and Git exclusions. |
 | `README.md`, `AGENTS.md`, `LICENSE` | User setup, contributor instructions and MIT license. |
 
@@ -43,7 +44,8 @@ Run from the repository root.
 | --- | --- | --- |
 | Install | `npm ci` | Installs locked dependencies. |
 | Run | `npm start` | Runs `node app.js` on `PORT` (default 3000). |
-| Develop | `npm run dev` | WebStorm's shared `.run/Development.run.xml` launches this script. Nodemon gates every launch and restart on `npm test` passing. It watches `app.js` and JavaScript under `src/` and `test/`. Enter `rs` to retry manually. |
+| Develop | `npm run dev` | WebStorm's **Rock Paper Scissors - Dev** launches nodemon. Each launch and restart requires `npm test` to pass. It watches `app.js` and JavaScript under `src/` and `test/`. Enter `rs` to retry manually. |
+| Live Discord tunnel | `npm run tunnel` | `scripts/tunnel.js` looks for cloudflared on PATH and in Windows Program Files. Use only for requested live testing on port 3000. Check installation offline with `npm run tunnel -- --version`. |
 | Check syntax offline | `node --check app.js` and `node --check commands.js` | Parses the entry points without executing them. Run `node --check` separately for each changed file under `src/` and `test/`. |
 | Run all tests offline | `npm test` | Runs `node --test` without loading runtime configuration, starting the server or registering commands. |
 | Check game rules | `node --test test/games.test.js` | Runs only the scoring and invalid move tests. |
@@ -54,6 +56,8 @@ Run from the repository root.
 | Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
+
+For live tests, WebStorm's **Rock Paper Scissors - Dev + Tunnel** starts the two processes in parallel. Verify the port is free first. Use the temporary HTTPS URL plus `/interactions` in Discord. Stop the tunnel separately when finished, even if the bot failed to start. Offline tests must never launch a tunnel.
 
 ## Configuration and logging
 

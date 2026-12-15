@@ -1,0 +1,7 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Rock Paper Scissors - Dev + Tunnel" type="CompoundRunConfigurationType">
+    <toRun name="Rock Paper Scissors - Dev" type="js.build_tools.npm" />
+    <toRun name="Rock Paper Scissors - Cloudflare Tunnel" type="js.build_tools.npm" />
+    <method v="2" />
+  </configuration>
+</component>

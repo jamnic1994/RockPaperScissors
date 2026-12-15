@@ -78,27 +78,41 @@ Outbound REST requests have a five-second timeout and no automatic retries. A ti
 
 Message cleanup and expiration edits are best effort. An already deleted message (Discord code `10008` with HTTP 404) needs no further action. Other failures leave the match state unchanged and produce a warning or error. Diagnostics identify the operation and failure category, plus the HTTP status when available. For HTTP 429, a numeric `Retry-After` header is logged as `retryAfterSeconds`.
 
-### 3. Start the server
+### 3. Start local development
 
-```sh
-npm start
+For live Discord testing, install [Cloudflare's cloudflared CLI](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/). On Windows, run the following command in PowerShell, then reopen WebStorm and your terminal so they pick up the new PATH.
+
+```powershell
+winget install --id Cloudflare.cloudflared --exact
 ```
 
-For development, run `npm run dev` or select **Rock Paper Scissors - Development** in WebStorm's run configuration list and click **Run**. Both launch nodemon, which runs `npm test` before starting the bot. No separate WebStorm test step is needed.
+Run `npm run tunnel -- --version` to check the installation without opening a tunnel. The launcher checks PATH first, then the standard Windows Program Files locations. A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) gives your local server a temporary public HTTPS address without an account. Use it only for development. Offline tests and local bot startup do not require a tunnel.
 
-Editing `app.js` or a JavaScript file under `src/` or `test/` restarts the cycle. Enter `rs` to restart manually. If tests fail, the bot stays offline while nodemon waits for a change or another `rs`. Each restart clears pending matches. Production startup (`npm start`) is unchanged.
+Choose one configuration in WebStorm's **Run** dropdown or use the equivalent terminal commands.
+
+| WebStorm configuration | Terminal | When to use it |
+| --- | --- | --- |
+| **Rock Paper Scissors - Dev** | `npm run dev` | Start the bot with tests and automatic restarts. |
+| **Rock Paper Scissors - Cloudflare Tunnel** | `npm run tunnel` | Expose port 3000 when the bot is already running. |
+| **Rock Paper Scissors - Dev + Tunnel** | Run the two commands above in separate terminals | Start both processes together when neither is running. |
+
+The compound configuration starts both processes in parallel. The tunnel can become public before the tests finish, so make sure no other service is using port 3000. Wait for both the bot and the tunnel to be ready before saving the Discord endpoint.
+
+Nodemon runs `npm test` before every development startup. Editing `app.js` or a JavaScript file under `src/` or `test/` restarts the cycle. Enter `rs` to restart manually. If tests fail, the bot stays offline while nodemon waits for a change or another `rs`. Each restart clears pending matches. Production startup (`npm start`) is unchanged.
 
 ### 4. Connect Discord to your local server
 
-The Express server receives signed HTTP requests at `POST /interactions`. Discord needs a public HTTPS URL to reach it. For local development, you can run [ngrok](https://ngrok.com/) in a second terminal while the server is running.
+1. Copy the generated `https://…trycloudflare.com` URL from the tunnel's Run tab or terminal.
+2. In the [Discord Developer Portal](https://discord.com/developers/applications), open your application's **General Information** page.
+3. Append `/interactions` to the URL, for example `https://example.trycloudflare.com/interactions`. Paste it into **Interactions Endpoint URL** and click **Save Changes**. Express verifies signed requests at `POST /interactions`.
 
-```sh
-ngrok http 3000
-```
+Update the endpoint whenever the tunnel URL changes. Restarting only the bot leaves the tunnel running. When finished, stop the tunnel and bot in their WebStorm Run tabs or press **Ctrl+C** in each terminal. If tests fail, the tunnel can still be running.
 
-If you changed `PORT`, use the same port for the tunnel. Append `/interactions` to the HTTPS forwarding URL and save it as the application's **Interactions Endpoint URL** in the Developer Portal.
+#### Troubleshooting
 
-For example, if the tunnel forwards `https://example.ngrok.app`, enter `https://example.ngrok.app/interactions`. Update this setting whenever the forwarding URL changes.
+- **Custom port or HTTP 502** — Check the bot is listening on the tunnel's port. The shared tunnel uses `http://127.0.0.1:3000`. For another `PORT`, start **Dev** alone and run `cloudflared tunnel --url http://127.0.0.1:4000` in a terminal, substituting your port.
+- **Discord cannot validate the endpoint** — Check the current tunnel hostname and the `/interactions` suffix. Allow time for DNS to resolve, then retry. An unsigned POST returning HTTP 401 is expected.
+- **EADDRINUSE** — Stop the duplicate server or start only the tunnel if the bot is already running.
 
 ### 5. Register the command
 
