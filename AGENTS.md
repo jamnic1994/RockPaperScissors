@@ -7,6 +7,7 @@ These instructions apply to the entire repository.
 1. Never commit or push directly to `main`. Base all work on `develop`. Start each new task on a feature branch from the latest `origin/develop` and target `develop` in pull requests.
 2. Never read, print, log, or commit `.env`, `config.json`, or Discord tokens. Leave credentials to the runtime. Avoid environment dumps, raw interaction payloads and authorization headers. Stage only intended files.
 3. Keep pure Rock Paper Scissors rules decoupled from Discord interaction handlers. Determine outcomes from explicit moves alone. Keep Discord IDs, mentions, HTTP requests, credentials and random move selection outside the outcome calculation. Tests must run offline without starting the server or registering commands.
+4. Keep every change readable and well structured. Use descriptive names and focused functions. Add concise comments wherever the reasoning, a Discord interaction flow or a game rule would otherwise be hard to follow. Avoid comments that repeat the code.
 
 ## Runtime and repository layout
 
@@ -19,8 +20,11 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `src/games/index.js` | Maps slash command names to game strategies for registration and play. |
 | `src/games/rock-paper-scissors.js` | Pure move definitions and scoring. |
 | `src/matches.js` | Bot move selection, opponent checks and in-memory match lifecycle. |
-| `src/discord/` | Command builder (`commands.js`), interaction handler (`interactions.js`) and REST client (`api.js`). |
-| `test/` | Offline rules and interaction tests using Node's built-in test runner. |
+| `src/discord/commands.js` | Builds slash command payloads from the game registry without deploying them. |
+| `src/discord/interactions.js` | Routes commands and component interactions, calls the match service and formats replies. |
+| `src/discord/api.js` | Sends Discord REST requests. |
+| `test/games.test.js` | Checks all nine ordered Rock Paper Scissors move pairs and invalid move rejection. |
+| `test/interactions.test.js` | Tests simulated bot and multiplayer rounds, opponent permissions, concurrent matches and command generation with a second strategy. |
 | `examples/` | Tutorial samples in `app.js`, `button.js`, `command.js`, `modal.js` and `selectMenu.js`. The server starts from the root `app.js`. |
 | `package.json`, `package-lock.json` | Scripts, runtime requirements and dependency versions. |
 | `renovate.json`, `.gitignore` | Dependency update settings and Git exclusions. |
@@ -35,12 +39,18 @@ Run from the repository root.
 | Install | `npm ci` | Installs locked dependencies. |
 | Run | `npm start` | Runs `node app.js` on `PORT` (default 3000). |
 | Develop | `npm run dev` | Runs `nodemon app.js` with automatic restarts. |
-| Check syntax offline | `node --check app.js && node --check commands.js` | Parses the root modules without executing them. |
-| Run tests offline | `npm test` or `node --test` | Exercises game rules and simulated interactions without loading runtime configuration. |
+| Check syntax offline | `node --check app.js` and `node --check commands.js` | Parses the entry points without executing them. Run `node --check` separately for each changed file under `src/` and `test/`. |
+| Run all tests offline | `npm test` | Runs `node --test` without loading runtime configuration, starting the server or registering commands. |
+| Check game rules | `node --test test/games.test.js` | Runs only the scoring and invalid move tests. |
+| Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
 | Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
 
 ## Working on game rules
 
-Follow the game strategy contract in README.md. Keep game modules dependency-free and register them in `src/games/index.js`. Cover all nine ordered Rock Paper Scissors move pairs in offline tests. Use `src/discord/commands.js` for command payload tests. Never import the root deployment script or server in tests.
+- Keep Rock Paper Scissors moves and scoring in `src/games/rock-paper-scissors.js`. Use lowercase move identifiers consistently in the rules, command choices and private menus.
+- Follow the game strategy contract in README.md. Each dependency-free strategy in `src/games/` exposes `name`, `moves` and a pure `resolve(first, second)` function. Register it in `src/games/index.js`.
+- Keep random bot move selection and match state in `src/matches.js`. Pass both moves explicitly to `resolve`. Return `{ winner: null }` for a draw or a zero-based winner index and a verb for a win, such as `{ winner: 0, verb: 'covers' }`.
+- Cover all nine ordered Rock Paper Scissors move pairs in `test/games.test.js`, including three draws and each winning combination in both orders.
+- Test simulated interactions and command payloads in `test/interactions.test.js`. Import the command builder from `src/discord/commands.js`. Never import the root deployment script or server in tests.

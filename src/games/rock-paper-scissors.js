@@ -13,7 +13,11 @@ export const rockPaperScissors = {
       throw new RangeError('Unknown move');
     }
     if (first === second) return { winner: null };
-    const winner = rules[first].beats === second ? 0 : 1;
-    return { winner, verb: rules[winner === 0 ? first : second].verb };
+
+    // With two distinct legal moves, exactly one beats the other.
+    if (rules[first].beats === second) {
+      return { winner: 0, verb: rules[first].verb };
+    }
+    return { winner: 1, verb: rules[second].verb };
   },
 };

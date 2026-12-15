@@ -12,6 +12,7 @@ const handle = createHandler(games, createMatches(), process.env.APP_ID);
 
 app.post('/interactions', verifyKeyMiddleware(process.env.PUBLIC_KEY), async (req, res) => {
   const { response, cleanup } = handle(req.body);
+  // Acknowledge the interaction before waiting on a separate message cleanup request.
   res.send(response);
 
   if (cleanup) {
