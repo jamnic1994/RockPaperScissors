@@ -78,7 +78,9 @@ Expired rounds emit `Challenge expired`. Solo rounds emit `Bot match completed`.
 npm start
 ```
 
-For development, use `npm run dev` to restart the server automatically when files change.
+For development, run `npm run dev` or select **Rock Paper Scissors - Development** in WebStorm's run configuration list and click **Run**. Both launch nodemon, which runs `npm test` before starting the bot. No separate WebStorm test step is needed.
+
+Editing `app.js` or a JavaScript file under `src/` or `test/` restarts the cycle. Enter `rs` to restart manually. If tests fail, the bot stays offline while nodemon waits for a change or another `rs`. Each restart clears pending matches. Production startup (`npm start`) is unchanged.
 
 ### 4. Connect Discord to your local server
 
