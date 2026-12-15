@@ -3,6 +3,7 @@ import {
   MessageComponentTypes as Component, ButtonStyleTypes,
 } from 'discord-interactions';
 import { label } from './commands.js';
+import { updateMessage } from './api.js';
 import { createLogger } from '../logger.js';
 
 // Component interactions have their own IDs. Carry the original command ID in each control.
@@ -49,17 +50,11 @@ export function createHandler(games, matches, appId, request, logger = createLog
   function expirationEdit(token, content) {
     if (!request) return;
     const endpoint = `webhooks/${appId}/${token}/messages/@original`;
-    return async () => {
-      try {
-        await request(endpoint, {
-          method: 'PATCH',
-          body: { content, components: [], allowed_mentions: { parse: [] } },
-        });
-      } catch {
-        // Request errors can include sensitive webhook URLs.
-        logger.warn('expirationFailed');
-      }
+    const edit = {
+      method: 'PATCH',
+      body: { content, components: [], allowed_mentions: { parse: [] } },
     };
+    return () => updateMessage(request, endpoint, edit, 'expireChallenge', logger);
   }
 
   function startChallenge(id, data, player, token) {

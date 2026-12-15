@@ -24,6 +24,22 @@ const settings = new Set([
   'ALLOW_SELF_CHALLENGES', 'CHALLENGE_TIMEOUT_SECONDS',
 ]);
 
+const discordEvents = new Set(['registrationFailed', 'cleanupFailed', 'expirationFailed']);
+const operations = new Set(['registerCommands', 'deleteInvitation', 'clearMenu', 'expireChallenge']);
+const failures = new Set([
+  'badRequest', 'unauthorized', 'forbidden', 'notFound', 'unknownMessage', 'rateLimited',
+  'server', 'http', 'timeout', 'network', 'unexpected',
+]);
+
+function addDiscordFields(entry, { operation, kind, status, retryAfterSeconds }) {
+  if (operations.has(operation)) entry.operation = operation;
+  if (failures.has(kind)) entry.kind = kind;
+  if (Number.isInteger(status) && status >= 100 && status <= 599) entry.status = status;
+  if (status === 429 && Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0) {
+    entry.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 function consoleLine({ timestamp, level, message, ...fields }) {
   const details = Object.entries(fields).map(([key, value]) => `${key}=${value}`);
   return [`[${timestamp}]`, `[${level}]`, message, ...details].join(' ');
@@ -42,6 +58,7 @@ export function createLogger(level = 'INFO', output = console, { nodeEnv, npmScr
       message: messages[event],
     };
     if (event === 'invalidConfig' && settings.has(fields.setting)) entry.setting = fields.setting;
+    if (discordEvents.has(event)) addDiscordFields(entry, fields);
     if (event === 'listening' && Number.isInteger(fields.port) && fields.port > 0 && fields.port <= 65535) {
       entry.port = fields.port;
     }

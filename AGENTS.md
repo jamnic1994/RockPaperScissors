@@ -25,7 +25,8 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `src/matches.js` | Bot move selection, opponent checks, multiplayer deadlines and expired match removal. |
 | `src/discord/commands.js` | Builds slash command payloads from the game registry without deploying them. |
 | `src/discord/interactions.js` | Routes commands and component interactions, calls the match service and formats replies. |
-| `src/discord/api.js` | Sends Discord REST requests. |
+| `src/discord/api.js` | Bounds Discord REST requests, classifies failures and handles message cleanup errors. |
+| `test/api.test.js` | Exercises synthetic HTTP responses, network failures, timeouts and cleanup diagnostics. |
 | `test/games.test.js` | Checks all nine ordered Rock Paper Scissors move pairs and invalid move rejection. |
 | `test/matches.test.js` | Tests self-challenge policy, configuration, deadlines and cleanup using an injected clock. |
 | `test/interactions.test.js` | Tests simulated bot and multiplayer rounds, opponent permissions, concurrent matches and command generation with a second strategy. |
@@ -49,11 +50,14 @@ Run from the repository root.
 | Check configuration and logging | `node --test test/config.test.js test/logger.test.js` | Tests validators and captured JSON logs offline. |
 | Check match rules | `node --test test/matches.test.js` | Exercises self-challenge validation and deadlines without real-time delays. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
+| Check REST failures | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
 | Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
 
 ## Configuration and logging
+
+Keep the five-second REST timeout in `src/discord/api.js`. Do not automatically retry writes. Only suppress HTTP 404 with Discord code `10008` during message cleanup. Use `failureFields` for approved diagnostics and inject synthetic transports with `createDiscordRequest` in offline tests.
 
 Use the same approved log entry for readable development output and production JSON. Explicit `NODE_ENV=production` overrides the `npm run dev` formatting default. Inject the debug callback into the match service and emit only fixed event names without match data.
 

@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { games } from './src/games/index.js';
 import { buildCommands } from './src/discord/commands.js';
-import { DiscordRequest } from './src/discord/api.js';
+import { DiscordRequest, failureFields } from './src/discord/api.js';
 import { ConfigurationError, registrationConfig } from './src/config.js';
 import { createLogger } from './src/logger.js';
 
@@ -23,6 +23,6 @@ try {
   logger.info('registered');
 } catch (error) {
   if (error instanceof ConfigurationError) logger.error('invalidConfig', { setting: error.setting });
-  else logger.error('registrationFailed');
+  else logger.error('registrationFailed', failureFields(error, 'registerCommands'));
   process.exitCode = 1;
 }
