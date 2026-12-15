@@ -26,8 +26,26 @@ function result(players, moves, { winner, verb }) {
   return message([...choices, '', summary].join('\n'));
 }
 
-export function createHandler(games, matches, appId) {
-  function startChallenge(id, data, player) {
+export function createHandler(games, matches, appId, request) {
+  // Each reply, including the private menu, belongs to the interaction that created it.
+  // Retain only its edit endpoint until the round finishes or changes phase.
+  function expirationEdit(token, content) {
+    if (!request) return;
+    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
+    return async () => {
+      try {
+        await request(endpoint, {
+          method: 'PATCH',
+          body: { content, components: [], allowed_mentions: { parse: [] } },
+        });
+      } catch {
+        // Request errors can include sensitive webhook URLs.
+        console.error('Could not update an expired challenge message.');
+      }
+    };
+  }
+
+  function startChallenge(id, data, player, token) {
     const game = games.get(data.name);
     if (!game) return notice('Unknown game.');
     const option = name => data.options?.find(entry => entry.name === name)?.value;
@@ -36,7 +54,10 @@ export function createHandler(games, matches, appId) {
     const target = option('opponent');
     // Selecting this application explicitly follows the same path as omitting the opponent.
     const opponent = target === appId ? undefined : target;
-    const round = matches.start(id, game, player, move, opponent);
+    const onExpire = opponent
+      ? expirationEdit(token, `Challenge expired. <@${opponent}> did not accept <@${player}>'s challenge in time.`)
+      : undefined;
+    const round = matches.start(id, game, player, move, opponent, onExpire);
     if (round) {
       return result([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome);
     }
@@ -50,8 +71,9 @@ export function createHandler(games, matches, appId) {
     });
   }
 
-  function acceptChallenge(key, player) {
-    const { moves, error } = matches.accept(key, player);
+  function acceptChallenge(key, player, token) {
+    const onExpire = expirationEdit(token, 'Challenge expired. You did not submit a move in time.');
+    const { moves, error } = matches.accept(key, player, onExpire);
     if (error) return notice(error);
 
     // Only a successful acceptance replaces the public invitation with a private menu.
@@ -80,19 +102,19 @@ export function createHandler(games, matches, appId) {
     };
   }
 
-  return function handle({ type, data, id, member, user }) {
+  return function handle({ type, data, id, member, user, token }) {
     if (type === InteractionType.PING) return { response: { type: Response.PONG } };
 
     // Guild interactions nest the user under member. Direct messages supply user directly.
     const player = (member?.user ?? user).id;
     if (type === InteractionType.APPLICATION_COMMAND) {
-      return startChallenge(id, data, player);
+      return startChallenge(id, data, player, token);
     }
     if (type !== InteractionType.MESSAGE_COMPONENT) return notice('Unsupported interaction.');
 
     const component = data.custom_id;
     if (component.startsWith(ACCEPT_PREFIX)) {
-      return acceptChallenge(component.slice(ACCEPT_PREFIX.length), player);
+      return acceptChallenge(component.slice(ACCEPT_PREFIX.length), player, token);
     }
     if (component.startsWith(CHOICE_PREFIX)) {
       return submitMove(component.slice(CHOICE_PREFIX.length), player, data.values?.[0]);
