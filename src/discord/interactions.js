@@ -4,6 +4,10 @@ import {
 } from 'discord-interactions';
 import { label } from './commands.js';
 
+// Component interactions have their own IDs. Carry the original command ID in each control.
+const ACCEPT_PREFIX = 'accept_button_';
+const CHOICE_PREFIX = 'select_choice_';
+
 function message(content, control, ephemeral = false) {
   const data = { content };
   if (ephemeral) data.flags = InteractionResponseFlags.EPHEMERAL;
@@ -15,60 +19,83 @@ const notice = text => message(text, null, true);
 
 function result(players, moves, { winner, verb }) {
   const choices = players.map((player, i) => `${player} chose **${moves[i]}**.`);
-  const summary = winner === null
-    ? 'Draw!'
-    : `${players[winner]} wins! ${label(moves[winner])} ${verb} ${moves[1 - winner]}.`;
+  if (winner === null) return message([...choices, '', 'Draw!'].join('\n'));
+
+  const losingMove = moves[1 - winner];
+  const summary = `${players[winner]} wins! ${label(moves[winner])} ${verb} ${losingMove}.`;
   return message([...choices, '', summary].join('\n'));
 }
 
 export function createHandler(games, matches, appId) {
+  function startChallenge(id, data, player) {
+    const game = games.get(data.name);
+    if (!game) return notice('Unknown game.');
+    const option = name => data.options?.find(entry => entry.name === name)?.value;
+    const move = option('object');
+    if (!game.moves.includes(move)) return notice('Invalid move.');
+    const target = option('opponent');
+    // Selecting this application explicitly follows the same path as omitting the opponent.
+    const opponent = target === appId ? undefined : target;
+    const round = matches.start(id, game, player, move, opponent);
+    if (round) {
+      return result([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome);
+    }
+
+    // Keep the challenger's move in match state until the opponent submits theirs.
+    return message(`${game.name} challenge from <@${player}> to <@${opponent}>!`, {
+      type: Component.BUTTON,
+      custom_id: `${ACCEPT_PREFIX}${id}`,
+      label: 'Accept',
+      style: ButtonStyleTypes.PRIMARY,
+    });
+  }
+
+  function acceptChallenge(key, player) {
+    const { moves, error } = matches.accept(key, player);
+    if (error) return notice(error);
+
+    // Only a successful acceptance replaces the public invitation with a private menu.
+    const menu = message('Choose your move.', {
+      type: Component.STRING_SELECT,
+      custom_id: `${CHOICE_PREFIX}${key}`,
+      options: moves.map(value => ({ label: label(value), value })),
+    }, true);
+    return { ...menu, cleanup: { method: 'DELETE' } };
+  }
+
+  function submitMove(key, player, move) {
+    const round = matches.finish(key, player, move);
+    if (round.error) return notice(round.error);
+
+    // The result is public. The PATCH only removes the controls from the private menu.
+    const reply = result(
+      [`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome,
+    );
+    return {
+      ...reply,
+      cleanup: {
+        method: 'PATCH',
+        body: { content: 'Move submitted.', components: [] },
+      },
+    };
+  }
+
   return function handle({ type, data, id, member, user }) {
     if (type === InteractionType.PING) return { response: { type: Response.PONG } };
+
+    // Guild interactions nest the user under member. Direct messages supply user directly.
     const player = (member?.user ?? user).id;
-
     if (type === InteractionType.APPLICATION_COMMAND) {
-      const game = games.get(data.name);
-      if (!game) return notice('Unknown game.');
-      const option = name => data.options?.find(entry => entry.name === name)?.value;
-      const move = option('object');
-      if (!game.moves.includes(move)) return notice('Invalid move.');
-      const target = option('opponent');
-      const opponent = target === appId ? undefined : target;
-      const round = matches.start(id, game, player, move, opponent);
-      if (round) {
-        return result([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome);
-      }
-      return message(`${game.name} challenge from <@${player}> to <@${opponent}>!`, {
-        type: Component.BUTTON,
-        custom_id: `accept_button_${id}`,
-        label: 'Accept',
-        style: ButtonStyleTypes.PRIMARY,
-      });
+      return startChallenge(id, data, player);
     }
-
     if (type !== InteractionType.MESSAGE_COMPONENT) return notice('Unsupported interaction.');
-    const component = data.custom_id;
-    if (component.startsWith('accept_button_')) {
-      const key = component.slice('accept_button_'.length);
-      const { moves, error } = matches.accept(key, player);
-      if (error) return notice(error);
-      const menu = message('Choose your move.', {
-        type: Component.STRING_SELECT,
-        custom_id: `select_choice_${key}`,
-        options: moves.map(value => ({ label: label(value), value })),
-      }, true);
-      return { ...menu, cleanup: { method: 'DELETE' } };
-    }
 
-    if (component.startsWith('select_choice_')) {
-      const key = component.slice('select_choice_'.length);
-      const move = data.values?.[0];
-      const round = matches.finish(key, player, move);
-      if (round.error) return notice(round.error);
-      const reply = result(
-        [`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome,
-      );
-      return { ...reply, cleanup: { method: 'PATCH', body: { content: 'Move submitted.', components: [] } } };
+    const component = data.custom_id;
+    if (component.startsWith(ACCEPT_PREFIX)) {
+      return acceptChallenge(component.slice(ACCEPT_PREFIX.length), player);
+    }
+    if (component.startsWith(CHOICE_PREFIX)) {
+      return submitMove(component.slice(CHOICE_PREFIX.length), player, data.values?.[0]);
     }
     return notice('Unknown action.');
   };

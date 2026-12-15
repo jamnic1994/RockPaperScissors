@@ -55,18 +55,24 @@ test('only the opponent can accept and finish, and each match resolves once', ()
 test('a second strategy drives command choices and simultaneous matches', () => {
   const registry = new Map(games);
   registry.set('duel', {
-    name: 'Duel', moves: ['high', 'low'],
-    resolve: (a, b) => a === b ? { winner: null } : { winner: a === 'high' ? 0 : 1, verb: 'beats' },
+    name: 'Duel',
+    moves: ['high', 'low'],
+    resolve(first, second) {
+      if (first === second) return { winner: null };
+      return { winner: first === 'high' ? 0 : 1, verb: 'beats' };
+    },
   });
   const commands = buildCommands(registry);
   assert.deepEqual(commands.map(c => c.name), ['challenge', 'duel']);
   const handle = createHandler(registry, createMatches(), 'bot');
   const duel = handle(challenge('a', 'duel', 'high', '2'));
   const rps = handle(challenge('b', 'challenge', 'rock', '2'));
-  const menu = controlOf(handle(click('2', controlOf(duel))));
-  assert.deepEqual(menu.options.map(o => o.value), ['high', 'low']);
+  const duelMenu = controlOf(handle(click('2', controlOf(duel))));
+  assert.deepEqual(duelMenu.options.map(o => o.value), ['high', 'low']);
   assert.deepEqual(commands[1].options[0].choices.map(c => c.value), ['high', 'low']);
-  const other = controlOf(handle(click('2', controlOf(rps))));
-  assert.match(handle(click('2', other, 'rock')).response.data.content, /Draw!/);
-  assert.match(handle(click('2', menu, 'low')).response.data.content, /High beats low/);
+
+  // Finish in reverse order to check that each menu still targets its own match.
+  const rpsMenu = controlOf(handle(click('2', controlOf(rps))));
+  assert.match(handle(click('2', rpsMenu, 'rock')).response.data.content, /Draw!/);
+  assert.match(handle(click('2', duelMenu, 'low')).response.data.content, /High beats low/);
 });
