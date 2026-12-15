@@ -17,6 +17,9 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | --- | --- |
 | `app.js` | Express entry point, signature verification and Discord message cleanup. |
 | `commands.js` | Deploys global commands immediately on import. |
+| `src/config.js` | Validates server, registration and match options from explicit inputs. |
+| `src/logger.js` | Filters structured events by severity and permits only approved diagnostic fields. |
+| `test/config.test.js`, `test/logger.test.js` | Check startup settings, log levels and sensitive data exclusion using synthetic inputs. |
 | `src/games/index.js` | Maps slash command names to game strategies for registration and play. |
 | `src/games/rock-paper-scissors.js` | Pure move definitions and scoring. |
 | `src/matches.js` | Bot move selection, opponent checks, multiplayer deadlines and expired match removal. |
@@ -43,11 +46,18 @@ Run from the repository root.
 | Check syntax offline | `node --check app.js` and `node --check commands.js` | Parses the entry points without executing them. Run `node --check` separately for each changed file under `src/` and `test/`. |
 | Run all tests offline | `npm test` | Runs `node --test` without loading runtime configuration, starting the server or registering commands. |
 | Check game rules | `node --test test/games.test.js` | Runs only the scoring and invalid move tests. |
+| Check configuration and logging | `node --test test/config.test.js test/logger.test.js` | Tests validators and captured JSON logs offline. |
 | Check match rules | `node --test test/matches.test.js` | Exercises self-challenge validation and deadlines without real-time delays. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
 | Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently only `/challenge`. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
+
+## Configuration and logging
+
+Use the same approved log entry for readable development output and production JSON. Explicit `NODE_ENV=production` overrides the `npm run dev` formatting default. Inject the debug callback into the match service and emit only fixed event names without match data.
+
+Keep validators independent of runtime environment access. Registration only needs the shared settings. Use fixed events in `src/logger.js` and test any new diagnostic fields with synthetic inputs. Never pass arbitrary error messages, stack traces, URLs, configuration objects, payloads or player moves to the logger. `LOG_LEVEL` defaults to `INFO` and accepts `DEBUG`, `INFO`, `WARN` or `ERROR`.
 
 ## Working on game rules
 

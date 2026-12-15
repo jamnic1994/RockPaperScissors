@@ -36,6 +36,7 @@ APP_ID=your_application_id
 PUBLIC_KEY=your_public_key
 DISCORD_TOKEN=your_bot_token
 PORT=3000
+LOG_LEVEL=INFO
 CHALLENGE_TIMEOUT_SECONDS=300
 ALLOW_SELF_CHALLENGES=false
 ```
@@ -45,6 +46,31 @@ Keep the bot token private. Git ignores `.env`. You can omit `PORT` to use the d
 `CHALLENGE_TIMEOUT_SECONDS` is optional and defaults to 300 seconds (five minutes). Use a whole number from 1 to 840. The upper limit leaves a minute for message edits within [Discord's 15-minute interaction window](https://docs.discord.com/developers/interactions/receiving-and-responding). The server rejects invalid values at startup. Restart the server after changing this setting.
 
 For solo multiplayer testing, set `ALLOW_SELF_CHALLENGES=true` and restart the server. This lets **everyone using that bot instance** challenge themselves, including in other servers. The usual deadline still applies. Omit the setting or use `false` to disable self-challenges. Only lowercase `true` and `false` are accepted at startup.
+
+Both entry points check that `APP_ID` is a positive decimal Discord ID, `DISCORD_TOKEN` is non-empty and `LOG_LEVEL` is valid. The server also requires a 64-character hexadecimal `PUBLIC_KEY` and a port from 1 to 65535. Invalid settings stop startup with a nonzero exit code and a diagnostic naming the setting. These checks cannot verify credentials with Discord.
+
+### Logging
+
+`npm run dev` prints readable console lines when `NODE_ENV` is unset. Set `NODE_ENV=development` to use this format with other launch commands. Production (`NODE_ENV=production`) always uses JSON lines, as does `npm start` by default. Both formats include UTC timestamps. Choose an uppercase `LOG_LEVEL` and restart to change the minimum severity.
+
+With `LOG_LEVEL=DEBUG`, a completed multiplayer round in development looks like this:
+
+```text
+[2026-12-15T12:00:00.000Z] [DEBUG] Challenge created
+[2026-12-15T12:00:04.000Z] [DEBUG] Challenge accepted
+[2026-12-15T12:00:06.000Z] [DEBUG] Move submitted
+[2026-12-15T12:00:06.001Z] [DEBUG] Expiration timer cancelled
+[2026-12-15T12:00:06.001Z] [DEBUG] Match completed
+```
+
+Expired rounds emit `Challenge expired`. Solo rounds emit `Bot match completed`. These events describe local match state and omit player identities, moves and interaction IDs.
+
+| Minimum level | Events included |
+| --- | --- |
+| `DEBUG` | Configuration validation success, match lifecycle events and all events below |
+| `INFO` (default) | Server startup, successful command registration, warnings and errors |
+| `WARN` | Failed Discord message cleanup or expiration edits and errors |
+| `ERROR` | Invalid configuration, startup failures and failed registration |
 
 ### 3. Start the server
 
@@ -93,6 +119,7 @@ The bot uses the Strategy pattern for games in which two players each choose one
 | [Match service](src/matches.js) | Chooses bot moves, tracks invitations by interaction ID and checks who can play. |
 | [Discord adapter](src/discord/) | Builds command definitions, translates interactions into match operations, formats replies and sends REST requests. |
 | [app.js](app.js) and [commands.js](commands.js) | Start the HTTP server and deploy global commands, respectively. |
+| [Configuration](src/config.js) and [logger](src/logger.js) | Validate supplied settings and emit structured diagnostics with approved fields. |
 
 ### Add a simultaneous-choice game
 

@@ -125,14 +125,15 @@ test('only the active reply expires automatically at the original deadline', () 
 });
 
 test('failed automatic edits leave the match expired and log only a safe message', async t => {
-  const log = t.mock.method(console, 'error', () => {});
+  const log = t.mock.method(console, 'warn', () => {});
   const { handle, advance } = timedGame(async () => { throw new Error('private details'); });
   const button = controlOf(handle(challenge('a', 'challenge', 'rock', '2')));
   advance(15_000);
   await Promise.resolve();
-  assert.deepEqual(log.mock.calls.map(call => call.arguments), [
-    ['Could not update an expired challenge message.'],
-  ]);
+  assert.equal(log.mock.callCount(), 1);
+  const [line] = log.mock.calls[0].arguments;
+  assert.doesNotMatch(line, /private details|webhooks/);
+  assert.equal(JSON.parse(line).message, 'Could not update an expired challenge message.');
   const reply = handle(click('2', button));
   assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
   assert.match(reply.response.data.content, /expired/);
