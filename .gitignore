@@ -1,2 +1,13 @@
-node_modules
+node_modules/
+
+# Local credentials and configuration
 .env
+.env.*
+config.json
+
+# Personal WebStorm settings. Shared run configurations live in .run/.
+/.idea/
+
+# Local diagnostics
+npm-debug.log*
+/coverage/
