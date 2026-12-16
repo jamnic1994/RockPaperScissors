@@ -34,7 +34,7 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `test/games.test.js` | Checks all nine ordered Rock Paper Scissors move pairs and invalid move rejection. |
 | `test/matches.test.js` | Tests self-challenge policy, configuration, deadlines and cleanup using an injected clock. |
 | `test/interactions.test.js` | Tests simulated bot and multiplayer rounds, opponent permissions, concurrent matches and command generation with a second strategy. |
-| `examples/` | Tutorial samples in `app.js`, `button.js`, `command.js`, `modal.js` and `selectMenu.js`. The server starts from the root `app.js`. |
+| `scripts/tunnel.js` | Locates cloudflared and starts the development tunnel or checks its version. |
 | `package.json`, `package-lock.json` | Scripts, runtime requirements and dependency versions. |
 | `.github/workflows/ci.yml` | Pull request checks for `develop` and `main` on Node.js 22, 24 and 26. |
 | `.run/` | Shared WebStorm configurations for Dev, Cloudflare Tunnel and Dev + Tunnel. Keep compound references aligned with the configuration names. |
@@ -62,7 +62,7 @@ CI uses `npm ci`, checks syntax for all tracked JavaScript files and runs `npm t
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
 | Check interaction route | `node --test test/route.test.js` | Tests verification and failure handling without listening on a port. |
 | Check REST failures | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
-| Deploy slash commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently `/challenge` and **Challenge to Rock Paper Scissors**. |
+| Deploy application commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently `/challenge` and **Challenge to Rock Paper Scissors**. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
 

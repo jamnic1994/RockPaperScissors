@@ -34,15 +34,14 @@ function moveControls(id, moves, mode = 'invitation') {
   return [row([...choices, exit])];
 }
 
-function message(content, components = [], ephemeral = false) {
-  const data = { content };
-  if (ephemeral) data.flags = InteractionResponseFlags.EPHEMERAL;
+function privateMessage(content, components = []) {
+  const data = { content, flags: InteractionResponseFlags.EPHEMERAL };
   if (components.length) data.components = components;
   return { response: { type: Response.CHANNEL_MESSAGE_WITH_SOURCE, data } };
 }
 
 const closed = content => ({ content, components: [], allowed_mentions: { parse: [] } });
-export const notice = text => message(text, [], true);
+export const notice = text => privateMessage(text);
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
 
 function resolveOpponent(option, users, appId) {
@@ -235,7 +234,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
 
     const target = opponent ? `<@${opponent}>` : 'the bot';
     const prompt = `🎮 **${game.name}** vs ${target}\nChoose your move.`;
-    if (mode === 'initial') return message(prompt, moveControls(id, game.moves, mode), true);
+    if (mode === 'initial') return privateMessage(prompt, moveControls(id, game.moves, mode));
 
     const content = mode === 'result' ? result : prompt;
     const components = mode === 'result'

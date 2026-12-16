@@ -2,7 +2,7 @@
   "name": "rock-paper-scissors",
   "private": true,
   "version": "1.0.0",
-  "description": "Bot for discord to play rock paper scissors",
+  "description": "Play Rock Paper Scissors against the bot or another player on Discord.",
   "main": "app.js",
   "type": "module",
   "engines": {

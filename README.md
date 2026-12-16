@@ -178,7 +178,7 @@ The bot uses the Strategy pattern for games in which two players each choose one
 4. Add rule tests and run `npm test`. [The interaction tests](test/interactions.test.js) demonstrate a second game using the shared flow.
 5. When ready to deploy, restart the server and register the updated global commands as described above.
 
-Games with multiple turns or a board will need their own match flow. Keep their rules independent of the Discord adapter. The [examples](examples/) directory contains historical tutorial snippets outside the running application.
+Games with multiple turns or a board will need their own match flow. Keep their rules independent of the Discord adapter.
 
 ## License
 
