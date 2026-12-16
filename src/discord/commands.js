@@ -2,21 +2,16 @@ export function label(move) {
   return move[0].toUpperCase() + move.slice(1);
 }
 
+export const userCommand = 'Challenge to Rock Paper Scissors';
+
 export function buildCommands(games) {
-  return Array.from(games, ([name, game]) => ({
+  const commands = Array.from(games, ([name, game]) => ({
     name,
     description: `Challenge the bot or another member to ${game.name}`,
     type: 1,
     integration_types: [0, 1],
     contexts: [0, 2],
     options: [
-      {
-        name: 'object',
-        description: 'Pick your move',
-        type: 3,
-        required: true,
-        choices: game.moves.map(value => ({ name: label(value), value })),
-      },
       {
         name: 'opponent',
         description: 'Leave empty to play the bot.',
@@ -25,4 +20,8 @@ export function buildCommands(games) {
       },
     ],
   }));
+  if (games.has('challenge')) {
+    commands.push({ name: userCommand, type: 2, integration_types: [0, 1], contexts: [0, 2] });
+  }
+  return commands;
 }

@@ -6,19 +6,19 @@ import { createMatches } from '../src/matches.js';
 import { buildCommands } from '../src/discord/commands.js';
 import { createHandler } from '../src/discord/interactions.js';
 
-function challenge(id, name, move, opponent) {
-  const options = [{ name: 'object', value: move }];
+function challenge(id, name, opponent) {
+  const options = [];
   if (opponent !== undefined) options.push({ name: 'opponent', type: 6, value: opponent });
   const resolved = opponent ? { users: { [opponent]: { id: opponent } } } : undefined;
   return {
     type: InteractionType.APPLICATION_COMMAND, id, member: { user: { id: '1' } },
-    token: 'synthetic', data: { name, options, resolved },
+    token: 'original', data: { type: 1, name, options, resolved },
   };
 }
 
 function click(user, control, move) {
   return {
-    type: InteractionType.MESSAGE_COMPONENT, user: { id: user },
+    type: InteractionType.MESSAGE_COMPONENT, token: 'synthetic', user: { id: user },
     data: { custom_id: control.custom_id, component_type: control.type, values: [move] },
   };
 }
@@ -29,14 +29,14 @@ test('malformed commands and controls return private notices without touching ma
   const unexpected = () => assert.fail('Malformed input reached the match service');
   const matches = { start: unexpected, decline: unexpected, cancel: unexpected, finish: unexpected };
   const handle = createHandler(games, matches, 'bot');
-  const command = challenge('a', 'challenge', 'rock');
+  const command = challenge('a', 'challenge', '2');
   const button = click('2', { custom_id: 'play:a:0' });
   const menu = click('2', { custom_id: 'select:a' }, 'rock');
   const move = command.data.options[0];
   const invalid = [
     null, undefined, {}, { type: 999 }, { ...command, data: null },
     { ...command, member: {} }, { ...button, user: null }, { ...command, id: '' },
-    ...[undefined, {}, [], [null], [move, move]].map(options => ({
+    ...[null, {}, [{ name: 'object', value: 'rock' }], [null], [move, move]].map(options => ({
       ...command, data: { ...command.data, options },
     })),
     ...[null, 123, '', 'accept_button_', 'select_choice_', 'unknown'].map(custom_id => ({
@@ -59,15 +59,15 @@ test('malformed commands and controls return private notices without touching ma
 function timedGame(request, registry = games, allowSelfChallenges = false) {
   let time = 0;
   const timers = new Map();
-  const matches = createMatches(Math.random, {
-    timeoutSeconds: 15, allowSelfChallenges,
+  const clock = {
     now: () => time,
     schedule(callback, delay) {
       timers.set(callback, time + delay);
       return () => timers.delete(callback);
     },
-  });
-  const handle = createHandler(registry, matches, 'bot', request);
+  };
+  const matches = createMatches(Math.random, { ...clock, timeoutSeconds: 15, allowSelfChallenges });
+  const handle = createHandler(registry, matches, 'bot', request, undefined, clock);
   function advance(ms) {
     time += ms;
     for (const [callback, deadline] of timers) {
@@ -92,7 +92,7 @@ test('invalid opponents receive private errors without creating invitations or t
     [null, undefined, invalid],
     [42, { id: 42 }, invalid],
   ]) {
-    const command = challenge('a', 'challenge', 'rock', id);
+    const command = challenge('a', 'challenge', id);
     command.data.resolved = user ? { users: { [id]: user } } : undefined;
     const reply = handle(command);
     assert.match(reply.response.data.content, expected);
@@ -103,15 +103,41 @@ test('invalid opponents receive private errors without creating invitations or t
   }
 });
 
-test('omitting the opponent or selecting the app plays the bot', () => {
-  const handle = createHandler(games, createMatches(() => 0), 'bot');
-  for (const opponent of [undefined, 'bot']) {
-    const command = challenge('a', 'challenge', 'paper', opponent);
-    if (opponent) command.data.resolved.users[opponent].bot = true;
-    const reply = handle(command);
-    assert.match(reply.response.data.content, /<@1> wins! Paper covers rock/);
-  }
-});
+function choose(handle, command, index) {
+  const picker = handle(command);
+  assert.equal(picker.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+  assert.equal(picker.afterResponse, undefined);
+  const controls = picker.response.data.components[0].components;
+  return handle(controls[0].options
+    ? click('1', controls[0], String(index))
+    : click('1', controls[index]));
+}
+
+for (const [index, choice, summary] of [
+  [0, '🪨 **Rock**', "🤝 **It's a draw!**"],
+  [1, '📄 **Paper**', '🏆 **You win!** Paper covers rock.'],
+  [2, '✂️ **Scissors**', '🤖 **The bot wins!** Rock crushes scissors.'],
+]) {
+  test(`bot result updates only the private picker for ${choice}`, () => {
+    const calls = [];
+    const handle = createHandler(games, createMatches(() => 0), 'bot', () => calls.push('request'));
+    const explicit = challenge('b', 'challenge', 'bot');
+    explicit.data.resolved.users.bot.bot = true;
+    const implicit = challenge('c', 'challenge');
+    delete implicit.data.options;
+    for (const command of [implicit, explicit, contextChallenge('bot')]) {
+      const reply = choose(handle, command, index);
+      assert.equal(reply.response.type, InteractionResponseType.UPDATE_MESSAGE);
+      assert.deepEqual(reply.response.data.components, []);
+      assert.equal(reply.response.data.content, [
+        '🎮 **Rock Paper Scissors**', '',
+        `You chose ${choice}.`, 'The bot chose 🪨 **Rock**.', '', summary,
+      ].join('\n'));
+      assert.equal(reply.afterResponse, undefined);
+    }
+    assert.deepEqual(calls, []);
+  });
+}
 
 function session(registry = games, self = false) {
   const calls = [];
@@ -120,7 +146,8 @@ function session(registry = games, self = false) {
     return { json: async () => ({ id: '42' }) };
   }, registry, self);
   async function invite(id = 'a', name = 'challenge', move = 'paper') {
-    const reply = game.handle(challenge(id, name, move, self ? '1' : '2'));
+    const reply = choose(game.handle, challenge(id, name, self ? '1' : '2'), registry.get(name).moves.indexOf(move));
+    assert.equal(reply.response.type, InteractionResponseType.UPDATE_MESSAGE);
     await reply.afterResponse();
     const post = calls.at(-1);
     assert.equal(post.method, 'POST');
@@ -135,7 +162,7 @@ function session(registry = games, self = false) {
 test('only the private confirmation shows the chosen move and withdrawal control', async () => {
   const { invite } = session();
   const { confirmation, withdraw, publicBody, buttons } = await invite();
-  assert.equal(confirmation.flags, InteractionResponseFlags.EPHEMERAL);
+  assert.equal(confirmation.flags, undefined);
   assert.match(confirmation.content, /📄.*Paper/);
   assert.equal(withdraw.label, 'Withdraw Challenge');
   assert.equal(withdraw.emoji.name, '↩️');
@@ -209,7 +236,7 @@ test('enabled self-challenges support both roles and still reject unrelated bots
   assert.match(handle(click('1', buttons[1])).response.data.content, /Draw!/);
   assert.match(handle(click('1', (await invite('b')).buttons[3])).response.data.content, /declined/);
   assert.match(handle(click('1', (await invite('c')).withdraw)).response.data.content, /withdrawn/);
-  const command = challenge('other', 'challenge', 'rock', '2');
+  const command = challenge('other', 'challenge', '2');
   command.data.resolved.users['2'].bot = true;
   assert.match(handle(command).response.data.content, /another bot/);
 });
@@ -241,7 +268,7 @@ test('withdrawal during publication clears the eventual public message', async (
   const posted = new Promise(resolve => { release = resolve; });
   const edits = [];
   const { handle } = timedGame((path, options) => options.method === 'POST' ? posted : edits.push(path));
-  const reply = handle(challenge('a', 'challenge', 'paper', '2'));
+  const reply = choose(handle, challenge('a', 'challenge', '2'), 1);
   const publishing = reply.afterResponse();
   const withdrawn = handle(click('1', controlOf(reply))).afterResponse();
   release({ json: async () => ({ id: '99' }) });
@@ -256,7 +283,7 @@ test('publication failure closes the round and clears the private control', asyn
     if (options.method === 'POST') throw new Error('private details');
     edits.push(options.body);
   });
-  const reply = handle(challenge('a', 'challenge', 'rock', '2'));
+  const reply = choose(handle, challenge('a', 'challenge', '2'), 0);
   await reply.afterResponse();
   assert.equal(timers.size, 0);
   assert.deepEqual(edits[0].components, []);
@@ -270,7 +297,7 @@ test('failed expiration edits log safely and never reactivate a challenge', asyn
     if (options.method === 'POST') return { json: async () => ({ id: '42' }) };
     throw new Error('private details');
   });
-  const reply = handle(challenge('a', 'challenge', 'rock', '2'));
+  const reply = choose(handle, challenge('a', 'challenge', '2'), 0);
   await reply.afterResponse();
   advance(15_000);
   await new Promise(resolve => setImmediate(resolve));
@@ -285,7 +312,7 @@ test('a failed private edit cannot reopen a completed round', async t => {
     if (options.method === 'POST') return { json: async () => ({ id: '42' }) };
     throw new Error('private details');
   });
-  const invite = handle(challenge('a', 'challenge', 'rock', '2'));
+  const invite = choose(handle, challenge('a', 'challenge', '2'), 0);
   await invite.afterResponse();
   const play = click('2', { type: 2, custom_id: 'play:a:0' });
   const result = handle(play);
@@ -317,7 +344,7 @@ test('larger games use a select and reject malformed choices without ending the 
   assert.match(handle(interaction).response.data.content, /Draw!/);
 });
 
-test('a second strategy drives command choices and simultaneous matches', async () => {
+test('a second strategy drives private and public choices and simultaneous matches', async () => {
   const registry = new Map(games);
   registry.set('duel', {
     name: 'Duel', moves: ['high', 'low'],
@@ -326,8 +353,108 @@ test('a second strategy drives command choices and simultaneous matches', async 
   const { invite, handle } = session(registry);
   const duel = await invite('a', 'duel', 'high');
   const rps = await invite('b', 'challenge', 'rock');
-  const choices = buildCommands(registry)[1].options[0].choices;
-  assert.deepEqual(duel.buttons.slice(0, 2).map(b => b.label), choices.map(c => c.name));
+  const picker = handle(challenge('c', 'duel')).response.data.components[0].components;
+  assert.deepEqual(picker.map(b => b.label), ['High', 'Low', 'Cancel']);
+  assert.deepEqual(duel.buttons.slice(0, 2).map(b => b.label), ['High', 'Low']);
   assert.match(handle(click('2', rps.buttons[0])).response.data.content, /Draw!/);
   assert.match(handle(click('2', duel.buttons[1])).response.data.content, /High beats low/);
+});
+
+test('registration exposes only the optional opponent and a user context command', () => {
+  const [slash, context, ...extra] = buildCommands(games);
+  assert.equal(slash.name, 'challenge');
+  assert.equal(slash.type, 1);
+  assert.deepEqual(slash.options.map(o => [o.name, o.type, o.required]), [['opponent', 6, false]]);
+  assert.equal(context.name, 'Challenge to Rock Paper Scissors');
+  assert.equal(context.type, 2);
+  assert.equal(context.options, undefined);
+  assert.equal(context.description, undefined);
+  assert.deepEqual(extra, []);
+  assert.deepEqual(buildCommands(new Map()), []);
+});
+
+function contextChallenge(target) {
+  const command = challenge('a', 'challenge', target);
+  const { name, type } = buildCommands(games)[1];
+  command.data = { name, type, target_id: target, resolved: command.data.resolved };
+  return command;
+}
+
+test('user context and slash commands open identical private controls for the same opponent', async () => {
+  const { handle, calls, advance, timers } = session();
+  const picker = handle(contextChallenge('2'));
+  assert.deepEqual(picker, session().handle(challenge('a', 'challenge', '2')));
+  assert.equal(picker.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+  assert.match(picker.response.data.content, /<@2>/);
+  const buttons = picker.response.data.components[0].components;
+  assert.deepEqual(buttons.map(b => b.emoji?.name ?? b.label), ['🪨', '📄', '✂️', 'Cancel']);
+  advance(60_000);
+  assert.equal(calls.length, 0);
+  const reply = handle(click('1', buttons[2]));
+  assert.equal(reply.response.type, InteractionResponseType.UPDATE_MESSAGE);
+  assert.match(reply.response.data.content, /Scissors/);
+  assert.equal(calls.length, 0);
+  await reply.afterResponse();
+  assert.equal(calls[0].path, 'webhooks/bot/synthetic');
+  assert.deepEqual(calls[0].body.allowed_mentions.users, ['2']);
+  assert.deepEqual([...timers.values()], [75_000]);
+  advance(15_000);
+  assert.equal(calls[1].path, 'webhooks/bot/synthetic/messages/@original');
+});
+
+test('context targets respect the same opponent restrictions and bot shortcut', () => {
+  const { handle, timers } = session();
+  assert.match(handle(contextChallenge()).response.data.content, /couldn't be found/);
+  assert.match(handle(contextChallenge('1')).response.data.content, /challenge yourself/);
+  const otherBot = contextChallenge('2');
+  otherBot.data.resolved.users['2'].bot = true;
+  assert.match(handle(otherBot).response.data.content, /another bot/);
+  assert.equal(timers.size, 0);
+  assert.match(handle(contextChallenge('bot')).response.data.content, /the bot/);
+  assert.match(session(games, true).handle(contextChallenge('1')).response.data.content, /<@1>/);
+});
+
+for (const opponent of [undefined, '2']) {
+  test(`only the challenger can cancel a private picker against ${opponent ?? 'the bot'}`, () => {
+    const { handle, timers, advance, calls } = session();
+    const buttons = handle(challenge('a', 'challenge', opponent)).response.data.components[0].components;
+    for (const control of [buttons[0], buttons[3]]) {
+      assert.match(handle(click('3', control)).response.data.content, /Only the challenger/);
+    }
+    const cancelled = handle(click('1', buttons[3]));
+    assert.equal(cancelled.response.type, InteractionResponseType.UPDATE_MESSAGE);
+    assert.deepEqual(cancelled.response.data.components, []);
+    assert.equal(cancelled.afterResponse, undefined);
+    assert.equal(timers.size, 0);
+    assert.match(handle(click('1', buttons[1])).response.data.content, /no longer active/);
+    advance(300_000);
+    assert.equal(calls.length, 0);
+  });
+
+  test(`a picker against ${opponent ?? 'the bot'} accepts exactly one valid move`, async () => {
+    const { handle, calls } = session();
+    const buttons = handle(challenge('a', 'challenge', opponent)).response.data.components[0].components;
+    const invalid = click('1', { type: 2, custom_id: 'pick:a:99' });
+    assert.match(handle(invalid).response.data.content, /Invalid move/);
+    const first = handle(click('1', buttons[0]));
+    for (const button of buttons) {
+      const stale = handle(click('1', button));
+      assert.equal(stale.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+      assert.equal(stale.afterResponse, undefined);
+    }
+    await first.afterResponse?.();
+    assert.equal(calls.length, opponent ? 1 : 0);
+  });
+}
+
+test('abandoned prompts expire privately without opening a match', () => {
+  const { handle, advance, timers, calls } = session();
+  const picker = handle(contextChallenge('2'));
+  advance(300_000);
+  assert.equal(timers.size, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, 'PATCH');
+  assert.equal(calls[0].path, 'webhooks/bot/original/messages/@original');
+  assert.deepEqual(calls[0].body.components, []);
+  assert.match(handle(click('1', controlOf(picker))).response.data.content, /no longer active/);
 });

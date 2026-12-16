@@ -1,15 +1,18 @@
 # Rock Paper Scissors
 
-Play a round of Rock Paper Scissors in Discord against the bot or another server member. The bot registers one slash command, `/challenge`.
+Play a round of Rock Paper Scissors in Discord against the bot or another server member. Start with `/challenge` or use the **Challenge to Rock Paper Scissors** user command.
 
 ## How to play
 
-Choose **Rock**, **Paper** or **Scissors** in the required `object` field. Leave `opponent` empty or select this bot to play against it. For multiplayer, select another human player. Selecting another bot, an unresolved user or yourself (by default) gives you a private error without starting a round.
-
-| Example | What happens |
+| Start a game | Opponent |
 | --- | --- |
-| `/challenge object:Rock` | The bot picks a random move and immediately posts both moves and the result. |
-| `/challenge object:Paper opponent:@Jamie` | You receive a private confirmation with your move and **↩️ Withdraw Challenge**. Jamie can finish the round with one click on the public invitation. |
+| `/challenge` | The bot |
+| `/challenge opponent:@Jamie` | Jamie |
+| Right-click Jamie and choose **Apps → Challenge to Rock Paper Scissors** | Jamie |
+
+Choose 🪨 Rock, 📄 Paper or ✂️ Scissors in the private prompt. **Cancel** closes it without posting anything. The prompt expires after five minutes. Selecting this application plays the bot. Selecting another bot, an unresolved user or yourself (by default) gives you a private error.
+
+Against the bot, the private prompt updates in place to show both moves and the result. Nothing is posted to the channel. Against another player, your selection starts the multiplayer countdown, updates the prompt with a private confirmation and posts an invitation to the channel.
 
 The invitation has four grey buttons. Choose 🪨 Rock, 📄 Paper or ✂️ Scissors to play immediately, or ❌ to decline. Everyone in the channel can see the buttons, but only the invited player can use them. The original invitation updates with the result or the reason the round ended. Only a completed round reveals both moves.
 
@@ -129,22 +132,22 @@ Update the endpoint whenever the tunnel URL changes. Restarting only the bot lea
 - **Discord cannot validate the endpoint** — Check the current tunnel hostname and the `/interactions` suffix. Allow time for DNS to resolve, then retry. An unsigned POST returning HTTP 401 is expected.
 - **EADDRINUSE** — Stop the duplicate server or start only the tunnel if the bot is already running.
 
-### 5. Register the command
+### 5. Register the commands
 
-**Registration replaces all global commands for the configured application** with the list in [commands.js](commands.js), currently just `/challenge`. Check `APP_ID` before running this on an application that already has commands.
+**Registration replaces all global commands for the configured application** with the list in [commands.js](commands.js), currently `/challenge` and the **Challenge to Rock Paper Scissors** user command. Check `APP_ID` before running this on an application that already has commands.
 
 ```sh
 npm run register
 ```
 
-Run registration once during setup and again when command definitions change. To check the connection, open a channel in your test server and run `/challenge` with an object selected and no opponent. You should see both moves in the reply.
+Run registration once during setup and again when command definitions change. To check the connection, run `/challenge` in a test channel and select a private move. You should see both moves in the same private message with the buttons removed. If upgrading from the version with the required `object` option, re-register to remove that option and add the user command.
 
 ## Multiplayer limitations
 
 - The first valid move, decline or withdrawal ends the round. Self-challenges let the same person act in either role.
 - Multiplayer challenges expire five minutes after creation by default. The bot attempts to clear both sets of controls at the deadline. Bot rounds are unaffected.
 - If the public invitation cannot be posted, the bot closes the round and tries to notify the challenger privately. Stale controls return a private notice.
-- Restarting the server clears pending challenges, including during development reloads. The bot does not save scores or match history.
+- Restarting the server clears private move prompts and pending challenges, including during development reloads. The bot does not save scores or match history.
 
 ## Architecture and adding games
 
@@ -160,7 +163,7 @@ The bot uses the Strategy pattern for games in which two players each choose one
 
 ### Add a simultaneous-choice game
 
-1. Create a module in [src/games/](src/games/) following [Rock Paper Scissors](src/games/rock-paper-scissors.js). Export a display `name`, a `moves` array of unique lowercase strings and a pure `resolve(first, second)` function. Each move appears in the command and public invitation. Moves without an icon use text labels. Games with more than four moves use a select menu.
+1. Create a module in [src/games/](src/games/) following [Rock Paper Scissors](src/games/rock-paper-scissors.js). Export a display `name`, a `moves` array of unique lowercase strings and a pure `resolve(first, second)` function. Each move appears in the private picker and public invitation. Moves without an icon use text labels. Games with more than four moves use a select menu.
 2. Return `{ winner: null }` for a draw. Otherwise return `{ winner: 0, verb: 'beats' }` for a first-player win or `{ winner: 1, verb: 'beats' }` for a second-player win. The verb describes what the winning move does to the losing move.
 3. Add a unique command name and strategy to [the registry](src/games/index.js). Keep `challenge` mapped to Rock Paper Scissors.
 4. Add rule tests and run `npm test`. [The interaction tests](test/interactions.test.js) demonstrate a second game using the shared flow.

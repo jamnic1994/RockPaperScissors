@@ -2,7 +2,7 @@ import {
   InteractionType, InteractionResponseType as Response, InteractionResponseFlags,
   MessageComponentTypes as Component, ButtonStyleTypes,
 } from 'discord-interactions';
-import { label } from './commands.js';
+import { label, userCommand } from './commands.js';
 import { failureFields, updateMessage } from './api.js';
 import { createLogger } from '../logger.js';
 
@@ -13,20 +13,21 @@ const button = (custom_id, name, label) => ({
   ...(name && { emoji: { name } }), ...(label && { label }),
 });
 
-function invitationControls(id, moves) {
-  const decline = button(`decline:${id}`, '❌');
-  // A single Discord row fits four moves plus Decline. Larger games use a select.
+function moveControls(id, moves, privatePicker = false) {
+  const action = privatePicker ? 'pick' : 'play';
+  const exit = privatePicker ? button(`cancel:${id}`, null, 'Cancel') : button(`decline:${id}`, '❌');
+  // Reserve the fifth button for Cancel or Decline.
   if (moves.length > 4) {
     return [row([{
-      type: Component.STRING_SELECT, custom_id: `select:${id}`,
+      type: Component.STRING_SELECT, custom_id: `${privatePicker ? 'choose' : 'select'}:${id}`,
       options: moves.map((move, index) => ({ label: label(move), value: String(index) })),
-    }]), row([decline])];
+    }]), row([exit])];
   }
   const choices = moves.map((move, index) => {
     const icon = icons.get(move);
-    return button(`play:${id}:${index}`, icon, icon ? undefined : label(move));
+    return button(`${action}:${id}:${index}`, icon, icon ? undefined : label(move));
   });
-  return [row([...choices, decline])];
+  return [row([...choices, exit])];
 }
 
 function message(content, components = [], ephemeral = false) {
@@ -61,19 +62,49 @@ function displayMove(move) {
   return icon ? `${icon} **${label(move)}**` : `**${label(move)}**`;
 }
 
-function resultText(players, moves, { winner, verb }, multiplayer = false) {
-  const choices = players.map((player, i) => {
-    const choice = multiplayer ? displayMove(moves[i]) : `**${moves[i]}**`;
-    return `${player} chose ${choice}.`;
-  });
-  if (winner === null) return [...choices, '', 'Draw!'].join('\n');
+function winningPlay(moves, { winner, verb }) {
+  return `${label(moves[winner])} ${verb} ${moves[1 - winner]}.`;
+}
 
-  const losingMove = moves[1 - winner];
-  const summary = `${players[winner]} wins! ${label(moves[winner])} ${verb} ${losingMove}.`;
+function botResult(game, move, { botMove, outcome }) {
+  let summary = "🤝 **It's a draw!**";
+  if (outcome.winner !== null) {
+    const winner = outcome.winner === 0 ? '🏆 **You win!**' : '🤖 **The bot wins!**';
+    summary = `${winner} ${winningPlay([move, botMove], outcome)}`;
+  }
+  return [
+    `🎮 **${game.name}**`, '',
+    `You chose ${displayMove(move)}.`,
+    `The bot chose ${displayMove(botMove)}.`, '', summary,
+  ].join('\n');
+}
+
+function multiplayerResult(players, moves, outcome) {
+  const choices = players.map((player, i) => `${player} chose ${displayMove(moves[i])}.`);
+  const summary = outcome.winner === null
+    ? 'Draw!'
+    : `${players[outcome.winner]} wins! ${winningPlay(moves, outcome)}`;
   return [...choices, '', summary].join('\n');
 }
 
-export function createHandler(games, matches, appId, request, logger = createLogger()) {
+function selectedMove(moves, select, index, values) {
+  if (select !== (moves.length > 4)) return;
+  if (select && (!Array.isArray(values) || values.length !== 1 || !hasText(values[0]))) return;
+  const choice = select ? values[0] : index;
+  if (/^\d+$/.test(choice) && Object.hasOwn(moves, choice)) return moves[choice];
+}
+
+const pickerLifetimeMs = 5 * 60 * 1000;
+function schedulePicker(callback, delay) {
+  const timer = setTimeout(callback, delay);
+  timer.unref();
+  return () => clearTimeout(timer);
+}
+
+export function createHandler(games, matches, appId, request, logger = createLogger(), {
+  now = () => performance.now(), schedule = schedulePicker,
+} = {}) {
+  const pickers = new Map();
   // Keep Discord reply addresses outside match state and release them on every terminal action.
   const invitations = new Map();
 
@@ -103,25 +134,62 @@ export function createHandler(games, matches, appId, request, logger = createLog
     }
   }
 
-  function startChallenge(id, data, player, token) {
-    const game = games.get(data.name);
-    if (!game) return notice('Unknown game.');
-    if (!Array.isArray(data.options) || data.options.some(entry => !hasText(entry?.name))) {
+  function openPicker(id, data, player, token) {
+    const context = data.type === 2 && data.name === userCommand;
+    const game = games.get(context ? 'challenge' : data.name);
+    if (!game || (!context && data.type !== undefined && data.type !== 1)) return notice('Unknown game.');
+
+    const options = data.options === undefined ? [] : data.options;
+    if (!Array.isArray(options) || options.length > (context ? 0 : 1) ||
+        (options.length && (options[0]?.name !== 'opponent' || options[0].type !== 6))) {
       return notice('Invalid command options. Please try again.');
     }
-    if (new Set(data.options.map(entry => entry.name)).size !== data.options.length) {
-      return notice('Invalid command options. Please try again.');
-    }
-    const option = name => data.options.find(entry => entry.name === name);
-    const move = option('object')?.value;
-    if (!game.moves.includes(move)) return notice('Invalid move.');
-    const { opponent, error } = resolveOpponent(option('opponent'), data.resolved?.users, appId);
+    const target = context ? { value: data.target_id } : options[0];
+    const { opponent, error } = resolveOpponent(target, data.resolved?.users, appId);
     if (error) return notice(error);
+    const policyError = matches.opponentError(player, opponent);
+    if (policyError) return notice(policyError);
+    if (pickers.has(id) || invitations.has(id)) return notice('This challenge is already active.');
+
+    // A private prompt can be dismissed without an interaction. Bound its lifetime independently.
+    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
+    const picker = { player, opponent, game, expiresAt: now() + pickerLifetimeMs };
+    pickers.set(id, picker);
+    picker.cancelTimer = schedule(() => {
+      if (pickers.get(id) !== picker) return;
+      pickers.delete(id);
+      return edit(endpoint, 'Move selection expired.', 'updateConfirmation');
+    }, pickerLifetimeMs);
+    const targetName = opponent ? `<@${opponent}>` : 'the bot';
+    return message(`🎮 **${game.name}** vs ${targetName}\nChoose your move.`, moveControls(id, game.moves, true), true);
+  }
+
+  function pick(id, player, token, action, index, values) {
+    const picker = pickers.get(id);
+    if (!picker) return notice('This move selection is no longer active. Start a new round.');
+    if (player !== picker.player) return notice('Only the challenger can choose this move.');
+    const { game, opponent } = picker;
+    const expired = now() >= picker.expiresAt;
+    const move = selectedMove(game.moves, action === 'choose', index, values);
+    if (!expired && action !== 'cancel' && !move) return notice('Invalid move.');
+
+    // Consume the picker before any Discord writes so two clicks cannot start two games.
+    pickers.delete(id);
+    picker.cancelTimer();
+    if (expired || action === 'cancel') {
+      const text = expired ? 'Move selection expired.' : 'Challenge cancelled.';
+      return { response: { type: Response.UPDATE_MESSAGE, data: closed(text) } };
+    }
     if (!opponent) {
       const round = matches.start(id, game, player, move);
-      return message(resultText([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome));
+      // Updating the original picker preserves its private visibility and removes the buttons.
+      return { response: { type: Response.UPDATE_MESSAGE, data: closed(botResult(game, move, round)) } };
     }
+    return startChallenge(id, game, player, move, opponent, token);
+  }
 
+  function startChallenge(id, game, player, move, opponent, token) {
+    // Use the fresh component interaction for edits throughout the full multiplayer deadline.
     const webhook = `webhooks/${appId}/${token}`;
     const invitation = { moves: game.moves, privateEndpoint: `${webhook}/messages/@original` };
     const round = matches.start(id, game, player, move, opponent, () => {
@@ -137,18 +205,18 @@ export function createHandler(games, matches, appId, request, logger = createLog
 
     const deadline = Math.ceil(Date.now() / 1000) + round.timeoutSeconds;
     const expires = `⏳ Expires <t:${deadline}:R>`;
-    const confirmation = message(
-      `**Challenge sent to <@${opponent}>**\nYour move: ${displayMove(move)}\n${expires}`,
-      [row([button(`withdraw:${id}`, '↩️', 'Withdraw Challenge')])], true,
-    );
+    const confirmation = {
+      content: `**Challenge sent to <@${opponent}>**\nYour move: ${displayMove(move)}\n${expires}`,
+      components: [row([button(`withdraw:${id}`, '↩️', 'Withdraw Challenge')])],
+    };
     // The private original is editable via @original. Only the public follow-up mentions the opponent.
     const body = {
       content: `🎮 **${game.name}**\n<@${player}> has challenged <@${opponent}>!\nChoose a move to play or ❌ to decline.\n${expires}`,
-      components: invitationControls(id, game.moves),
+      components: moveControls(id, game.moves),
       allowed_mentions: { users: [opponent] },
     };
     return {
-      ...confirmation,
+      response: { type: Response.UPDATE_MESSAGE, data: confirmation },
       async afterResponse() {
         invitation.publicEndpoint = publish(id, player, webhook, invitation, body);
         await invitation.publicEndpoint;
@@ -156,14 +224,18 @@ export function createHandler(games, matches, appId, request, logger = createLog
     };
   }
 
-  function respond(data, player) {
-    const parts = /^(play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
+  function respond(data, player, token) {
+    const parts = /^(pick|choose|cancel|play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
     if (!parts) return notice('Unknown action.');
     const [, action, id, index] = parts;
-    const select = action === 'select';
+    const select = action === 'select' || action === 'choose';
     const expected = select ? Component.STRING_SELECT : Component.BUTTON;
-    if (data.component_type !== expected || (action === 'play') !== (index !== undefined)) {
+    const needsIndex = action === 'play' || action === 'pick';
+    if (data.component_type !== expected || needsIndex !== (index !== undefined)) {
       return notice('Invalid challenge.');
+    }
+    if (['pick', 'choose', 'cancel'].includes(action)) {
+      return pick(id, player, token, action, index, data.values);
     }
     const invitation = invitations.get(id);
     if (!invitation) return notice('This challenge has expired or is no longer active. Start a new round.');
@@ -191,16 +263,11 @@ export function createHandler(games, matches, appId, request, logger = createLog
       return complete(`<@${player}> declined the challenge from <@${round.player}>.`, 'Challenge declined.');
     }
 
-    if (select !== (invitation.moves.length > 4)) return notice('Invalid challenge.');
-    if (select && (!Array.isArray(data.values) || data.values.length !== 1 || !hasText(data.values[0]))) {
-      return notice('Choose one move and try again.');
-    }
-    const choice = select ? data.values[0] : index;
-    if (!/^\d+$/.test(choice) || !Object.hasOwn(invitation.moves, choice)) return notice('Invalid move.');
-    const move = invitation.moves[choice];
+    const move = selectedMove(invitation.moves, select, index, data.values);
+    if (!move) return notice('Invalid move.');
     const round = matches.finish(id, player, move);
     if (round.error) return notice(round.error);
-    const text = resultText([`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome, true);
+    const text = multiplayerResult([`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome);
     return complete(text, 'Challenge completed.');
   }
 
@@ -218,10 +285,10 @@ export function createHandler(games, matches, appId, request, logger = createLog
     }
     if (type === InteractionType.APPLICATION_COMMAND) {
       if (!hasText(id) || !hasText(data.name)) return notice('Invalid command. Please try again.');
-      return startChallenge(id, data, player, token);
+      return openPicker(id, data, player, token);
     }
 
     if (!hasText(data.custom_id)) return notice('Unknown action.');
-    return respond(data, player);
+    return respond(data, player, token);
   };
 }

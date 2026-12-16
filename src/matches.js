@@ -32,12 +32,17 @@ export function createMatches(random = Math.random, {
     match.onExpire?.();
   }
 
+  function opponentError(player, opponent) {
+    if (opponent === player && !options.allowSelfChallenges) {
+      return "You can't challenge yourself. Choose another player or leave the opponent empty to play against me.";
+    }
+  }
+
   function start(id, game, player, move, opponent, onExpire) {
     if (!game.moves.includes(move)) throw new RangeError('Unknown move');
     if (opponent) {
-      if (opponent === player && !options.allowSelfChallenges) {
-        return { error: "You can't challenge yourself. Choose another player or leave the opponent empty to play against me." };
-      }
+      const error = opponentError(player, opponent);
+      if (error) return { error };
 
       if (pending.has(id)) return { error: 'This challenge is already active.' };
       const match = { game, player, move, opponent, expiresAt: now() + timeoutMs, onExpire };
@@ -110,5 +115,5 @@ export function createMatches(random = Math.random, {
     return { player: match.player, firstMove: match.move, outcome };
   }
 
-  return { start, decline, cancel, finish, removeExpired };
+  return { opponentError, start, decline, cancel, finish, removeExpired };
 }
