@@ -4,6 +4,7 @@ import {
 } from 'discord-interactions';
 import { label, userCommand } from './commands.js';
 import { failureFields, updateMessage } from './api.js';
+import { createRematch, replayLifetimeMs } from '../replays.js';
 import { createLogger } from '../logger.js';
 
 const icons = new Map([['rock', '🪨'], ['paper', '📄'], ['scissors', '✂️']]);
@@ -69,8 +70,10 @@ function winningPlay(moves, { winner, verb }) {
   return `${label(moves[winner])} ${verb} ${moves[1 - winner]}.`;
 }
 
+const drawSummary = "🤝 **It's a draw!**";
+
 function botResult(game, move, { botMove, outcome }) {
-  let summary = "🤝 **It's a draw!**";
+  let summary = drawSummary;
   if (outcome.winner !== null) {
     const winner = outcome.winner === 0 ? '🏆 **You win!**' : '🤖 **The bot wins!**';
     summary = `${winner} ${winningPlay([move, botMove], outcome)}`;
@@ -85,8 +88,8 @@ function botResult(game, move, { botMove, outcome }) {
 function multiplayerResult(players, moves, outcome) {
   const choices = players.map((player, i) => `${player} chose ${displayMove(moves[i])}.`);
   const summary = outcome.winner === null
-    ? 'Draw!'
-    : `${players[outcome.winner]} wins! ${winningPlay(moves, outcome)}`;
+    ? drawSummary
+    : `🏆 **${players[outcome.winner]} wins!** ${winningPlay(moves, outcome)}`;
   return [...choices, '', summary].join('\n');
 }
 
@@ -97,17 +100,17 @@ function selectedMove(moves, select, index, values) {
   if (/^\d+$/.test(choice) && Object.hasOwn(moves, choice)) return moves[choice];
 }
 
-const privateLifetimeMs = 5 * 60 * 1000;
-function schedulePrivateExpiry(callback, delay) {
+function scheduleExpiry(callback, delay) {
   const timer = setTimeout(callback, delay);
   timer.unref();
   return () => clearTimeout(timer);
 }
 
 export function createHandler(games, matches, appId, request, logger = createLogger(), {
-  now = () => performance.now(), schedule = schedulePrivateExpiry,
+  now = () => performance.now(), schedule = scheduleExpiry,
 } = {}) {
   const privateViews = new Map();
+  const rematches = new Map();
   // Keep Discord reply addresses outside match state and release them on every terminal action.
   const invitations = new Map();
 
@@ -152,9 +155,61 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (error) return notice(error);
     const policyError = matches.opponentError(player, opponent);
     if (policyError) return notice(policyError);
-    if (privateViews.has(id) || invitations.has(id)) return notice('This challenge is already active.');
+    if (privateViews.has(id) || invitations.has(id) || rematches.has(id)) return notice('This challenge is already active.');
 
     return showPrivate(id, token, { player, game, opponent, mode: 'initial' });
+  }
+
+  function offerRematch(id, game, player, opponent, token) {
+    // The finishing click gives us a fresh webhook even after a long challenge.
+    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
+    const offer = createRematch(player, opponent, {
+      now, schedule,
+      onExpire() {
+        logger.debug('replayExpired');
+        return clearRematch(closeRematch(id), 'Rematch expired.');
+      },
+    });
+    rematches.set(id, { game, endpoint, offer, pickers: new Map() });
+    return row([button(`rematch:${id}`, '🔄', 'Rematch')]);
+  }
+
+  // Invalidate every picker synchronously. Discord edits can wait for acknowledgement.
+  function closeRematch(id) {
+    const rematch = rematches.get(id);
+    rematches.delete(id);
+    for (const picker of rematch.pickers.values()) privateViews.delete(picker.id);
+    return rematch;
+  }
+
+  function clearRematch({ endpoint, pickers }, reason) {
+    // Only remove the button. The previous result and its mentions must stay untouched.
+    return Promise.all([
+      updateMessage(request, endpoint, { method: 'PATCH', body: { components: [] } }, 'clearRematch', logger),
+      ...Array.from(pickers.values(), picker => edit(picker.endpoint, reason, 'updateConfirmation')),
+    ]);
+  }
+
+  function requestRematch(id, player, { id: pickerId, token }) {
+    const rematch = rematches.get(id);
+    if (!rematch) return notice('This rematch is no longer available. Start a new round.');
+    const { opponent, error } = rematch.offer.opponentFor(player);
+    if (error) return notice(error);
+    if (!hasText(pickerId) || privateViews.has(pickerId) || invitations.has(pickerId) || rematches.has(pickerId)) {
+      return notice('This move selection is already open.');
+    }
+
+    logger.debug('rematchRequested');
+    // Reopening a dismissed prompt replaces only this player's previous selection.
+    const previous = rematch.pickers.get(player);
+    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
+    rematch.pickers.set(player, { id: pickerId, endpoint });
+    const reply = showPrivate(pickerId, token, { game: rematch.game, player, opponent, mode: 'initial', rematchId: id });
+    if (previous) {
+      privateViews.delete(previous.id);
+      reply.afterResponse = () => edit(previous.endpoint, 'Use your latest move selection.', 'updateConfirmation');
+    }
+    return reply;
   }
 
   function expiredContent(view) {
@@ -166,14 +221,17 @@ export function createHandler(games, matches, appId, request, logger = createLog
     // Each update uses the latest interaction's ID and webhook. Old clicks cannot
     // consume the new controls, even after returning to the same result with Back.
     const { game, opponent, mode, result } = view;
-    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
-    view.expiresAt = now() + privateLifetimeMs;
     privateViews.set(id, view);
-    view.cancelTimer = schedule(() => {
-      if (privateViews.get(id) !== view) return;
-      privateViews.delete(id);
-      return edit(endpoint, expiredContent(view), 'updateConfirmation');
-    }, privateLifetimeMs);
+    // Rematch pickers share the result's original deadline, including late requests.
+    if (!view.rematchId) {
+      const endpoint = `webhooks/${appId}/${token}/messages/@original`;
+      view.expiresAt = now() + replayLifetimeMs;
+      view.cancelTimer = schedule(() => {
+        if (privateViews.get(id) !== view) return;
+        privateViews.delete(id);
+        return edit(endpoint, expiredContent(view), 'updateConfirmation');
+      }, replayLifetimeMs);
+    }
 
     const target = opponent ? `<@${opponent}>` : 'the bot';
     const prompt = `🎮 **${game.name}** vs ${target}\nChoose your move.`;
@@ -192,7 +250,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (player !== view.player) return notice('Only the challenger can use these controls.');
     const { game, opponent, mode, result } = view;
     const { id: nextId, token, data } = interaction;
-    const expired = now() >= view.expiresAt;
+    const expired = !view.rematchId && now() >= view.expiresAt;
     const move = selectedMove(game.moves, action === 'choose', index, data.values);
     const exit = mode === 'initial' ? 'cancel' : 'back';
     const valid = mode === 'result' ? action === 'again' : action === exit || move !== undefined;
@@ -203,7 +261,10 @@ export function createHandler(games, matches, appId, request, logger = createLog
 
     // Consume the old controls before starting a round or showing the next screen.
     privateViews.delete(id);
-    view.cancelTimer();
+    view.cancelTimer?.();
+    const rematch = rematches.get(view.rematchId);
+    if (view.rematchId && !rematch) return notice('This rematch is no longer available.');
+    rematch?.pickers.delete(player);
     if (expired) {
       return { response: { type: Response.UPDATE_MESSAGE, data: closed(expiredContent(view)) } };
     }
@@ -217,16 +278,23 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (action === 'back') {
       return showPrivate(nextId, token, { player, game, result, mode: 'result' });
     }
+    if (rematch) {
+      const claim = rematch.offer.claim(player);
+      if (claim.error) return { response: { type: Response.UPDATE_MESSAGE, data: closed(claim.error) } };
+      const previous = closeRematch(view.rematchId);
+      logger.debug('rematchInitiated');
+      return startChallenge(id, game, player, move, claim.opponent, token, previous);
+    }
     if (opponent) return startChallenge(id, game, player, move, opponent, token);
 
     const round = matches.start(id, game, player, move);
     return showPrivate(nextId, token, { player, game, mode: 'result', result: botResult(game, move, round) });
   }
 
-  function startChallenge(id, game, player, move, opponent, token) {
+  function startChallenge(id, game, player, move, opponent, token, previousResult) {
     // Use the fresh component interaction for edits throughout the full multiplayer deadline.
     const webhook = `webhooks/${appId}/${token}`;
-    const invitation = { moves: game.moves, privateEndpoint: `${webhook}/messages/@original` };
+    const invitation = { game, privateEndpoint: `${webhook}/messages/@original` };
     const round = matches.start(id, game, player, move, opponent, () => {
       invitations.delete(id);
       const content = `Challenge expired. <@${opponent}> did not respond to <@${player}> in time.`;
@@ -246,7 +314,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
     };
     // The private original is editable via @original. Only the public follow-up mentions the opponent.
     const body = {
-      content: `🎮 **${game.name}**\n<@${player}> has challenged <@${opponent}>!\nChoose a move to play or ❌ to decline.\n${expires}`,
+      content: `🎮 **${game.name}**\n<@${player}> has challenged <@${opponent}>${previousResult ? ' to a rematch' : ''}!\nChoose a move to play or ❌ to decline.\n${expires}`,
       components: moveControls(id, game.moves),
       allowed_mentions: { users: [opponent] },
     };
@@ -254,14 +322,15 @@ export function createHandler(games, matches, appId, request, logger = createLog
       response: { type: Response.UPDATE_MESSAGE, data: confirmation },
       async afterResponse() {
         invitation.publicEndpoint = publish(id, player, webhook, invitation, body);
-        await invitation.publicEndpoint;
+        const cleanup = previousResult && clearRematch(previousResult, 'A rematch has already been initiated.');
+        await Promise.all([invitation.publicEndpoint, cleanup]);
       },
     };
   }
 
   function respond(interaction, player) {
     const { data } = interaction;
-    const parts = /^(pick|choose|cancel|again|back|play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
+    const parts = /^(pick|choose|cancel|again|back|rematch|play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
     if (!parts) return notice('Unknown action.');
     const [, action, id, index] = parts;
     const select = action === 'select' || action === 'choose';
@@ -273,15 +342,16 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (['pick', 'choose', 'cancel', 'again', 'back'].includes(action)) {
       return privateAction(id, player, interaction, action, index);
     }
+    if (action === 'rematch') return requestRematch(id, player, interaction);
     const invitation = invitations.get(id);
     if (!invitation) return notice('This challenge has expired or is no longer active. Start a new round.');
 
     // Update the clicked message directly. Only the other message needs a REST edit.
-    function complete(publicText, privateText) {
+    function complete(publicText, privateText, components = []) {
       invitations.delete(id);
       const withdraw = action === 'withdraw';
       return {
-        response: { type: Response.UPDATE_MESSAGE, data: closed(withdraw ? privateText : publicText) },
+        response: { type: Response.UPDATE_MESSAGE, data: { ...closed(withdraw ? privateText : publicText), components } },
         afterResponse: () => withdraw
           ? updatePublic(invitation, publicText, 'updateInvitation')
           : edit(invitation.privateEndpoint, privateText, 'updateConfirmation'),
@@ -299,12 +369,13 @@ export function createHandler(games, matches, appId, request, logger = createLog
       return complete(`<@${player}> declined the challenge from <@${round.player}>.`, 'Challenge declined.');
     }
 
-    const move = selectedMove(invitation.moves, select, index, data.values);
+    const move = selectedMove(invitation.game.moves, select, index, data.values);
     if (!move) return notice('Invalid move.');
     const round = matches.finish(id, player, move);
     if (round.error) return notice(round.error);
     const text = multiplayerResult([`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome);
-    return complete(text, 'Challenge completed.');
+    const rematch = offerRematch(id, invitation.game, round.player, player, interaction.token);
+    return complete(text, 'Challenge completed.', [rematch]);
   }
 
   return function handle(interaction) {

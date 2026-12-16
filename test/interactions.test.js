@@ -193,9 +193,9 @@ test('unauthorised and malformed clicks leave the invitation playable', async ()
     assert.equal(timers.size, 1);
   }
   const result = handle(click('2', buttons[2]));
-  assert.match(result.response.data.content, /<@2> wins! Scissors cuts paper/);
+  assert.match(result.response.data.content, /🏆 \*\*<@2> wins!\*\* Scissors cuts paper\.$/);
   assert.equal(result.response.data.flags, undefined);
-  assert.equal(timers.size, 0);
+  assert.deepEqual([...timers.values()], [300_000]);
 });
 
 for (const action of ['play', 'decline', 'withdraw']) {
@@ -207,7 +207,14 @@ for (const action of ['play', 'decline', 'withdraw']) {
     };
     const reply = handle(clicks[action]);
     assert.equal(reply.response.type, InteractionResponseType.UPDATE_MESSAGE);
-    assert.deepEqual(reply.response.data.components, []);
+    if (action === 'play') {
+      assert.equal(reply.response.data.components.length, 1);
+      assert.equal(reply.response.data.components[0].components.length, 1);
+      assert.equal(controlOf(reply).label, 'Rematch');
+      assert.equal(controlOf(reply).emoji.name, '🔄');
+    } else {
+      assert.deepEqual(reply.response.data.components, []);
+    }
     for (const other of Object.values(clicks)) {
       const denied = handle(other);
       assert.equal(denied.response.data.flags, InteractionResponseFlags.EPHEMERAL);
@@ -215,7 +222,7 @@ for (const action of ['play', 'decline', 'withdraw']) {
     }
     await reply.afterResponse();
     advance(20_000);
-    assert.equal(timers.size, 0);
+    assert.equal(timers.size, action === 'play' ? 1 : 0);
     assert.equal(calls.length, 2);
     const patch = calls[1];
     assert.equal(patch.method, 'PATCH');
@@ -235,7 +242,7 @@ for (const action of ['play', 'decline', 'withdraw']) {
 test('enabled self-challenges support both roles and still reject unrelated bots', async () => {
   const { invite, handle } = session(games, true);
   const { buttons } = await invite();
-  assert.match(handle(click('1', buttons[1])).response.data.content, /Draw!/);
+  assert.match(handle(click('1', buttons[1])).response.data.content, /🤝 \*\*It's a draw!\*\*$/);
   assert.match(handle(click('1', (await invite('b')).buttons[3])).response.data.content, /declined/);
   assert.match(handle(click('1', (await invite('c')).withdraw)).response.data.content, /withdrawn/);
   const command = challenge('other', 'challenge', '2');
@@ -319,8 +326,8 @@ test('a failed private edit cannot reopen a completed round', async t => {
   const play = click('2', { type: 2, custom_id: 'play:a:0' });
   const result = handle(play);
   await result.afterResponse();
-  assert.match(result.response.data.content, /Draw!/);
-  assert.equal(timers.size, 0);
+  assert.match(result.response.data.content, /🤝 \*\*It's a draw!\*\*$/);
+  assert.deepEqual([...timers.values()], [300_000]);
   assert.equal(JSON.parse(log.mock.calls[0].arguments[0]).operation, 'updateConfirmation');
   assert.match(handle(play).response.data.content, /no longer active/);
 });
@@ -343,7 +350,7 @@ test('larger games use a select and reject malformed choices without ending the 
     const malformed = { ...interaction, data: { ...interaction.data, values } };
     assert.equal(handle(malformed).response.data.flags, InteractionResponseFlags.EPHEMERAL);
   }
-  assert.match(handle(interaction).response.data.content, /Draw!/);
+  assert.match(handle(interaction).response.data.content, /🤝 \*\*It's a draw!\*\*$/);
 });
 
 test('a second strategy drives private and public choices and simultaneous matches', async () => {
@@ -358,7 +365,7 @@ test('a second strategy drives private and public choices and simultaneous match
   const picker = handle(challenge('c', 'duel')).response.data.components[0].components;
   assert.deepEqual(picker.map(b => b.label), ['High', 'Low', 'Cancel']);
   assert.deepEqual(duel.buttons.slice(0, 2).map(b => b.label), ['High', 'Low']);
-  assert.match(handle(click('2', rps.buttons[0])).response.data.content, /Draw!/);
+  assert.match(handle(click('2', rps.buttons[0])).response.data.content, /🤝 \*\*It's a draw!\*\*$/);
   assert.match(handle(click('2', duel.buttons[1])).response.data.content, /High beats low/);
 });
 
@@ -559,3 +566,126 @@ test('a click at the replay deadline closes the result even if the timer is dela
   for (const callback of callbacks) assert.equal(callback(), undefined);
   assert.match(handle(click('1', controlOf(result))).response.data.content, /no longer active/);
 });
+
+async function completedGame(self = false) {
+  const game = session(games, self);
+  const { buttons } = await game.invite();
+  const finish = click(self ? '1' : '2', buttons[1]);
+  finish.token = 'finish';
+  const result = game.handle(finish);
+  await result.afterResponse();
+  assert.match(result.response.data.content, /🤝 \*\*It's a draw!\*\*$/);
+  game.calls.length = 0;
+  return { ...game, rematch: controlOf(result) };
+}
+
+for (const [player, opponent] of [['1', '2'], ['2', '1'], ['1', '1']]) {
+  test(`player ${player} can challenge ${opponent} again after a draw`, async () => {
+    const { handle, rematch, calls, timers } = await completedGame(player === opponent);
+    const request = click(player, rematch);
+    const picker = handle(request);
+    assert.equal(picker.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+    assert.ok(picker.response.data.content.includes(`<@${opponent}>`));
+    const confirmation = handle(click(player, controlOf(picker)));
+    assert.equal(confirmation.response.type, InteractionResponseType.UPDATE_MESSAGE);
+    assert.equal(controlOf(confirmation).label, 'Withdraw Challenge');
+    assert.deepEqual([...timers.values()], [15_000]);
+    assert.equal(calls.length, 0);
+    await confirmation.afterResponse();
+    const post = calls.find(c => c.method === 'POST');
+    assert.deepEqual(post.body.allowed_mentions.users, [opponent]);
+    assert.ok(post.body.content.includes(`<@${player}> has challenged <@${opponent}> to a rematch!`));
+    assert.doesNotMatch(post.body.content, /Your move|🪨/);
+    const patch = calls.find(c => c.method === 'PATCH');
+    assert.equal(patch.path, 'webhooks/bot/finish/messages/@original');
+    assert.deepEqual(patch.body, { components: [] });
+    const play = post.body.components[0].components[1];
+    assert.equal(play.custom_id, `play:${request.id}:1`);
+    const result = handle(click(opponent, play));
+    assert.match(result.response.data.content, /Paper covers rock/);
+    assert.equal(controlOf(result).label, 'Rematch');
+    assert.notEqual(controlOf(result).custom_id, rematch.custom_id);
+  });
+}
+
+test('rematch permissions, malformed moves and cancellation leave the offer available', async () => {
+  const { handle, calls, rematch, timers } = await completedGame();
+  const denied = handle(click('3', rematch));
+  assert.equal(denied.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+  assert.match(denied.response.data.content, /original players/);
+  const picker = handle(click('2', rematch));
+  const [move, , , cancel] = picker.response.data.components[0].components;
+  assert.match(handle(click('1', move)).response.data.content, /Only the challenger/);
+  assert.match(handle(click('2', { ...move, custom_id: move.custom_id + '9' })).response.data.content, /Invalid/);
+  assert.match(handle(click('2', cancel)).response.data.content, /cancelled/);
+  assert.equal(controlOf(handle(click('1', rematch))).emoji.name, '🪨');
+  assert.equal(calls.length, 0);
+  assert.equal(timers.size, 1);
+  assert.match(session().handle(click('1', rematch)).response.data.content, /no longer available/);
+});
+
+test('competing rematch submissions publish once and clear the other private picker', async () => {
+  const { handle, calls, rematch } = await completedGame();
+  const first = handle({ ...click('1', rematch), token: 'first' });
+  const second = handle(click('2', rematch));
+  const winningClick = click('2', controlOf(second));
+  const accepted = handle(winningClick);
+  for (const stale of [winningClick, click('1', controlOf(first)), click('1', rematch)]) {
+    const denied = handle(stale);
+    assert.equal(denied.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+    assert.equal(denied.afterResponse, undefined);
+  }
+  await accepted.afterResponse();
+  assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+  const patch = calls.find(c => c.path === 'webhooks/bot/first/messages/@original');
+  assert.match(patch.body.content, /already been initiated/);
+  assert.deepEqual(patch.body.components, []);
+});
+
+test('reopening a private rematch picker invalidates the older selection', async () => {
+  const { handle, calls, rematch } = await completedGame();
+  const first = handle(click('1', rematch));
+  const latest = handle(click('1', rematch));
+  await latest.afterResponse();
+  assert.match(calls[0].body.content, /latest/);
+  assert.match(handle(click('1', controlOf(first))).response.data.content, /no longer active/);
+  assert.equal(controlOf(handle(click('1', controlOf(latest)))).label, 'Withdraw Challenge');
+});
+
+test('late pickers share the result deadline and expiration preserves the public result', async () => {
+  const { handle, rematch, advance, timers, calls } = await completedGame();
+  advance(299_999);
+  const picker = handle(click('1', rematch));
+  assert.equal(timers.size, 1);
+  advance(1);
+  assert.equal(timers.size, 0);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].body, { components: [] });
+  assert.match(calls[1].body.content, /expired/);
+  assert.match(handle(click('1', rematch)).response.data.content, /no longer available/);
+  assert.match(handle(click('1', controlOf(picker))).response.data.content, /no longer active/);
+});
+
+for (const action of ['decline', 'withdraw', 'expire']) {
+  test(`rematch challenges can ${action} without offering another rematch`, async () => {
+    const { handle, rematch, advance, calls, timers } = await completedGame();
+    const picker = handle(click('2', rematch));
+    const confirmation = handle(click('2', controlOf(picker)));
+    await confirmation.afterResponse();
+    const decline = calls.find(c => c.method === 'POST').body.components[0].components[3];
+    calls.length = 0;
+    if (action === 'expire') {
+      advance(15_000);
+      await Promise.resolve();
+      assert.equal(calls.length, 2);
+    } else {
+      const reply = handle(action === 'withdraw' ? click('2', controlOf(confirmation)) : click('1', decline));
+      assert.deepEqual(reply.response.data.components, []);
+      await reply.afterResponse();
+      assert.equal(calls.length, 1);
+    }
+    assert.equal(timers.size, 0);
+    for (const call of calls) assert.deepEqual(call.body.components, []);
+    assert.match(handle(click('1', rematch)).response.data.content, /no longer available/);
+  });
+}

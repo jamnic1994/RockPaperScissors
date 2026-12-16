@@ -22,6 +22,10 @@ The invitation has four grey buttons. Choose 🪨 Rock, 📄 Paper or ✂️ Sci
 
 To withdraw, use **↩️ Withdraw Challenge** on your private confirmation before the opponent responds. Keep that confirmation open if you might withdraw. Dismissing it hides the button and leaves the round active. Both messages show the same deadline.
 
+After a multiplayer win or draw, either player can select **🔄 Rematch** for five minutes. Choose a move privately to challenge the other player again. **Cancel** closes your picker and leaves the offer available. Opening a picker does not extend the deadline.
+
+If both players choose a move, the first valid submission starts a fresh challenge with its own countdown. The previous result stays visible, its Rematch button disappears and any competing picker closes. Declined, withdrawn and expired challenges do not offer a rematch.
+
 Run `npm test` after installing dependencies to check game rules and simulated Discord interactions offline. No credentials are required for tests.
 
 ## Continuous integration
@@ -79,7 +83,7 @@ With `LOG_LEVEL=DEBUG`, a completed multiplayer round in development looks like 
 [2026-12-15T12:00:06.001Z] [DEBUG] Match completed
 ```
 
-Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Solo rounds emit `Bot match completed`. Replay requests and timeouts emit `Play again requested` and `Replay expired`. These events describe local match state and omit player identities, moves and interaction IDs.
+Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Solo rounds emit `Bot match completed`. Replay requests and timeouts emit `Play again requested` and `Replay expired`. Multiplayer rematches emit `Rematch requested` when a picker opens and `Rematch initiated` when a player commits a move. These events describe local match state and omit player identities, moves and interaction IDs.
 
 | Minimum level | Events included |
 | --- | --- |
@@ -151,7 +155,7 @@ Run registration once during setup and again when command definitions change. To
 - The first valid move, decline or withdrawal ends the round. Self-challenges let the same person act in either role.
 - Multiplayer challenges expire five minutes after creation by default. The bot attempts to clear both sets of controls at the deadline. Bot rounds are unaffected.
 - If the public invitation cannot be posted, the bot closes the round and tries to notify the challenger privately. Stale controls return a private notice.
-- Restarting the server clears private move prompts and pending challenges, including during development reloads. The bot does not save scores or match history.
+- Restarting the server clears private move prompts, rematch offers and pending challenges, including during development reloads. The bot does not save scores or match history.
 
 ## Architecture and adding games
 
@@ -161,6 +165,7 @@ The bot uses the Strategy pattern for games in which two players each choose one
 | --- | --- |
 | [Game strategies](src/games/) | Define legal moves and resolve a pair of moves without Discord or network access. |
 | [Match service](src/matches.js) | Chooses bot moves, tracks invitations by interaction ID and checks who can play. |
+| [Rematch rules](src/replays.js) | Check participant permissions and enforce one claim per result within five minutes. |
 | [Discord adapter](src/discord/) | Builds command definitions, translates interactions into match operations, formats replies and sends REST requests. |
 | [app.js](app.js) and [commands.js](commands.js) | Start the HTTP server and deploy global commands, respectively. |
 | [Configuration](src/config.js) and [logger](src/logger.js) | Validate supplied settings and emit structured diagnostics with approved fields. |

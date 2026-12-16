@@ -12,6 +12,8 @@ const messages = {
   moveSubmitted: 'Move submitted',
   matchCompleted: 'Match completed',
   playAgainRequested: 'Play again requested',
+  rematchRequested: 'Rematch requested',
+  rematchInitiated: 'Rematch initiated',
   replayExpired: 'Replay expired',
   botMatchCompleted: 'Bot match completed',
   challengeExpired: 'Challenge expired',
@@ -32,7 +34,7 @@ const settings = new Set([
 ]);
 
 const discordEvents = new Set(['registrationFailed', 'cleanupFailed', 'expirationFailed', 'invitationFailed']);
-const operations = new Set(['registerCommands', 'publishInvitation', 'updateInvitation', 'updateConfirmation', 'expireChallenge']);
+const operations = new Set(['clearRematch', 'registerCommands', 'publishInvitation', 'updateInvitation', 'updateConfirmation', 'expireChallenge']);
 const failures = new Set([
   'badRequest', 'unauthorized', 'forbidden', 'notFound', 'unknownMessage', 'rateLimited',
   'server', 'http', 'timeout', 'network', 'unexpected',
