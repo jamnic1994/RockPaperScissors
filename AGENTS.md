@@ -25,6 +25,8 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `src/games/index.js` | Maps slash command names to game strategies for registration and play. |
 | `src/games/rock-paper-scissors.js` | Pure move definitions and scoring. |
 | `src/matches.js` | Bot move selection, opponent checks, multiplayer deadlines and expired match removal. |
+| `src/replays.js` | Multiplayer rematch permissions, single-use claims and expiry. |
+| `test/replays.test.js` | Tests rematch claims and deadlines with an injected clock and scheduler. |
 | `src/discord/commands.js` | Builds slash and user command payloads from the game registry without deploying them. |
 | `src/discord/interactions.js` | Routes commands and component interactions, calls the match service and formats replies. |
 | `src/discord/api.js` | Bounds Discord REST requests, classifies failures and handles message cleanup errors. |
@@ -56,6 +58,7 @@ CI uses `npm ci`, checks syntax for all tracked JavaScript files and runs `npm t
 | Check game rules | `node --test test/games.test.js` | Runs only the scoring and invalid move tests. |
 | Check configuration and logging | `node --test test/config.test.js test/logger.test.js` | Tests validators and captured JSON logs offline. |
 | Check match rules | `node --test test/matches.test.js` | Exercises self-challenge validation and deadlines without real-time delays. |
+| Check rematch rules | `node --test test/replays.test.js` | Exercises permissions and expiry offline. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
 | Check interaction route | `node --test test/route.test.js` | Tests verification and failure handling without listening on a port. |
 | Check REST failures | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
@@ -82,7 +85,8 @@ Keep validators independent of runtime environment access. Registration only nee
 - Only `app.js` reads `CHALLENGE_TIMEOUT_SECONDS` (1–840 seconds, default 300). Keep one cancellable timer per multiplayer round in `src/matches.js`. Check the deadline and actor before any transition. The opponent plays or declines and the challenger withdraws. Remove the match synchronously and cancel the timer before awaiting Discord.
 - Route `/challenge` (optional opponent only) and the user context command through the same private picker. Validate the opponent before opening it. Only the challenger can choose or cancel. Clear unused pickers after five minutes and start a match only on a valid selection. Keep multiplayer results public.
 - Keep bot results, Play Again and Back in one ephemeral message. Use fresh component IDs on each update and one cancellable five-minute inactivity timer per private message. Back and expiry preserve the latest result without starting a match. Remove controls on expiry.
-- Keep Discord edits in `src/discord/interactions.js`. Send **Withdraw Challenge** only in the private original response and publish the invitation after acknowledgement. Never expose the selected move publicly until completion. Clear both messages' controls on every terminal action. Test with an injected clock, scheduler and simulated REST requests.
+- Offer Rematch only on completed multiplayer results, including draws. Keep the original five-minute deadline for both private pickers. Only the first valid submission claims the offer and starts a fresh match. Cancel leaves the offer available. Clear the public button without rewriting the result.
+- Keep Discord edits in `src/discord/interactions.js`. Send **Withdraw Challenge** only in the private original response and publish the invitation after acknowledgement. Never expose the selected move publicly until completion. Remove the original controls from both messages on every terminal action. Test with an injected clock, scheduler and simulated REST requests.
 
 - Keep Rock Paper Scissors moves and scoring in `src/games/rock-paper-scissors.js`. Use lowercase move identifiers in the rules and move controls. Map button indices to the registered strategy's moves in the Discord adapter.
 - Follow the game strategy contract in README.md. Each dependency-free strategy in `src/games/` exposes `name`, `moves` and a pure `resolve(first, second)` function. Register it in `src/games/index.js`.
