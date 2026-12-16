@@ -9,7 +9,11 @@ Choose **Rock**, **Paper** or **Scissors** in the required `object` field. Leave
 | Example | What happens |
 | --- | --- |
 | `/challenge object:Rock` | The bot picks a random move and immediately posts both moves and the result. |
-| `/challenge object:Paper opponent:@Jamie` | The bot posts a public invitation without revealing your move. Jamie clicks **Accept** and picks a move from a private menu. The bot then posts both moves and the result in the channel. |
+| `/challenge object:Paper opponent:@Jamie` | You receive a private confirmation with your move and **↩️ Withdraw Challenge**. Jamie can finish the round with one click on the public invitation. |
+
+The invitation has four grey buttons. Choose 🪨 Rock, 📄 Paper or ✂️ Scissors to play immediately, or ❌ to decline. Everyone in the channel can see the buttons, but only the invited player can use them. The original invitation updates with the result or the reason the round ended. Only a completed round reveals both moves.
+
+To withdraw, use **↩️ Withdraw Challenge** on your private confirmation before the opponent responds. Keep that confirmation open if you might withdraw. Dismissing it hides the button and leaves the round active. Both messages show the same deadline.
 
 Run `npm test` after installing dependencies to check game rules and simulated Discord interactions offline. No credentials are required for tests.
 
@@ -63,13 +67,12 @@ With `LOG_LEVEL=DEBUG`, a completed multiplayer round in development looks like 
 
 ```text
 [2026-12-15T12:00:00.000Z] [DEBUG] Challenge created
-[2026-12-15T12:00:04.000Z] [DEBUG] Challenge accepted
 [2026-12-15T12:00:06.000Z] [DEBUG] Move submitted
 [2026-12-15T12:00:06.001Z] [DEBUG] Expiration timer cancelled
 [2026-12-15T12:00:06.001Z] [DEBUG] Match completed
 ```
 
-Expired rounds emit `Challenge expired`. Solo rounds emit `Bot match completed`. These events describe local match state and omit player identities, moves and interaction IDs.
+Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Solo rounds emit `Bot match completed`. These events describe local match state and omit player identities, moves and interaction IDs.
 
 | Minimum level | Events included |
 | --- | --- |
@@ -138,9 +141,9 @@ Run registration once during setup and again when command definitions change. To
 
 ## Multiplayer limitations
 
-- Only the invited player can accept and submit a move. If a challenge is no longer active, start another round.
-- Multiplayer challenges expire five minutes after creation by default. Accepting does not restart the clock. The opponent must submit a move before the deadline. Bot rounds are unaffected.
-- At the deadline, the bot replaces the public invitation or the opponent's private menu with an expiration notice and removes the controls. The challenger's move stays hidden. If Discord cannot update the message, clicking a stale control still gives a private notice.
+- The first valid move, decline or withdrawal ends the round. Self-challenges let the same person act in either role.
+- Multiplayer challenges expire five minutes after creation by default. The bot attempts to clear both sets of controls at the deadline. Bot rounds are unaffected.
+- If the public invitation cannot be posted, the bot closes the round and tries to notify the challenger privately. Stale controls return a private notice.
 - Restarting the server clears pending challenges, including during development reloads. The bot does not save scores or match history.
 
 ## Architecture and adding games
@@ -157,7 +160,7 @@ The bot uses the Strategy pattern for games in which two players each choose one
 
 ### Add a simultaneous-choice game
 
-1. Create a module in [src/games/](src/games/) following [Rock Paper Scissors](src/games/rock-paper-scissors.js). Export a display `name`, a `moves` array of unique lowercase strings and a pure `resolve(first, second)` function. Each move appears in both the slash command and the private menu.
+1. Create a module in [src/games/](src/games/) following [Rock Paper Scissors](src/games/rock-paper-scissors.js). Export a display `name`, a `moves` array of unique lowercase strings and a pure `resolve(first, second)` function. Each move appears in the command and public invitation. Moves without an icon use text labels. Games with more than four moves use a select menu.
 2. Return `{ winner: null }` for a draw. Otherwise return `{ winner: 0, verb: 'beats' }` for a first-player win or `{ winner: 1, verb: 'beats' }` for a second-player win. The verb describes what the winning move does to the losing move.
 3. Add a unique command name and strategy to [the registry](src/games/index.js). Keep `challenge` mapped to Rock Paper Scissors.
 4. Add rule tests and run `npm test`. [The interaction tests](test/interactions.test.js) demonstrate a second game using the shared flow.

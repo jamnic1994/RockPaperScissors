@@ -13,7 +13,7 @@ const publicKey = Buffer.from(keys.publicKey.export({ format: 'jwk' }).x, 'base6
 const component = { type: InteractionType.MESSAGE_COMPONENT, token: 'synthetic', message: { id: '42' } };
 const success = { type: 4, data: { content: 'Done' } };
 
-async function simulate({ body = component, signed = true, handle, request, partial = false } = {}) {
+async function simulate({ body = component, signed = true, handle, partial = false } = {}) {
   const bytes = Buffer.from(typeof body === 'string' ? body : JSON.stringify(body));
   const timestamp = '1234567890';
   const headers = { 'content-length': String(bytes.length), 'content-type': 'application/json' };
@@ -37,7 +37,7 @@ async function simulate({ body = component, signed = true, handle, request, part
     calls++;
     return handle(interaction);
   };
-  router.post('/interactions', interactionRoute({ appId: '1', publicKey, handle: dispatch, request, logger }));
+  router.post('/interactions', interactionRoute({ publicKey, handle: dispatch, logger }));
   const status = await new Promise((resolve, reject) => {
     const res = {
       locals: {}, statusCode: 200,
@@ -120,22 +120,23 @@ test('a partial write is ended without sending a second response', async () => {
   assert.match(result.events[0].message, /after acknowledgement/);
 });
 
-test('failed cleanup leaves the original acknowledgement intact', async () => {
+test('follow-up work runs after the initial response', async () => {
+  let sent = false;
   const result = await simulate({
-    handle: () => ({ response: success, cleanup: { method: 'DELETE' } }),
-    request: async () => { throw new Error('private cleanup details'); },
+    handle: () => ({
+      response: success,
+      afterResponse() { sent = true; },
+    }),
   });
   assert.deepEqual(result.replies, [success]);
-  assert.equal(result.events[0].operation, 'deleteInvitation');
-  assert.equal(result.events[0].level, 'WARN');
-  assert.doesNotMatch(JSON.stringify(result), /private|synthetic/);
+  assert.equal(sent, true);
 });
 
 test('an unexpected exception after acknowledgement cannot trigger a fallback reply', async () => {
   const result = await simulate({
     handle: () => ({
       response: success,
-      cleanup: { get method() { throw new Error('private details'); } },
+      async afterResponse() { throw new Error('private details'); },
     }),
   });
   assert.deepEqual(result.replies, [success]);

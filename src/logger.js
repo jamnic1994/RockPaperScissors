@@ -6,7 +6,9 @@ const messages = {
   listening: 'Server started',
   registered: 'Global commands registered',
   challengeCreated: 'Challenge created',
-  challengeAccepted: 'Challenge accepted',
+  challengeDeclined: 'Challenge declined',
+  challengeCancelled: 'Challenge withdrawn',
+  invitationFailed: 'Could not publish the challenge invitation.',
   moveSubmitted: 'Move submitted',
   matchCompleted: 'Match completed',
   botMatchCompleted: 'Bot match completed',
@@ -27,8 +29,8 @@ const settings = new Set([
   'ALLOW_SELF_CHALLENGES', 'CHALLENGE_TIMEOUT_SECONDS',
 ]);
 
-const discordEvents = new Set(['registrationFailed', 'cleanupFailed', 'expirationFailed']);
-const operations = new Set(['registerCommands', 'deleteInvitation', 'clearMenu', 'expireChallenge']);
+const discordEvents = new Set(['registrationFailed', 'cleanupFailed', 'expirationFailed', 'invitationFailed']);
+const operations = new Set(['registerCommands', 'publishInvitation', 'updateInvitation', 'updateConfirmation', 'expireChallenge']);
 const failures = new Set([
   'badRequest', 'unauthorized', 'forbidden', 'notFound', 'unknownMessage', 'rateLimited',
   'server', 'http', 'timeout', 'network', 'unexpected',

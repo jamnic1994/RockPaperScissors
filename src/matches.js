@@ -19,11 +19,16 @@ export function createMatches(random = Math.random, {
   // The original command ID keeps concurrent rounds between the same players separate.
   const pending = new Map();
 
+  function close(id, match, event) {
+    pending.delete(id);
+    match.cancelTimer();
+    if (event !== 'challengeExpired') debug('timerCancelled');
+    debug(event);
+  }
+
   function expire(id, match) {
     if (pending.get(id) !== match) return;
-    pending.delete(id);
-    match.cancel();
-    debug('challengeExpired');
+    close(id, match, 'challengeExpired');
     match.onExpire?.();
   }
 
@@ -34,23 +39,19 @@ export function createMatches(random = Math.random, {
         return { error: "You can't challenge yourself. Choose another player or leave the opponent empty to play against me." };
       }
 
-      // Acceptance shares the invitation's deadline so an unfinished menu also expires.
-      const previous = pending.get(id);
-      if (previous) {
-        previous.cancel();
-        debug('timerCancelled');
-      }
+      if (pending.has(id)) return { error: 'This challenge is already active.' };
       const match = { game, player, move, opponent, expiresAt: now() + timeoutMs, onExpire };
       pending.set(id, match);
       function checkDeadline() {
+        if (pending.get(id) !== match) return;
         const remaining = match.expiresAt - now();
         if (remaining <= 0) return expire(id, match);
         // Timers can fire slightly early when the clock has sub-millisecond precision.
-        match.cancel = schedule(checkDeadline, Math.ceil(remaining));
+        match.cancelTimer = schedule(checkDeadline, Math.ceil(remaining));
       }
-      match.cancel = schedule(checkDeadline, timeoutMs);
+      match.cancelTimer = schedule(checkDeadline, timeoutMs);
       debug('challengeCreated');
-      return;
+      return { timeoutSeconds: options.timeoutSeconds };
     }
     const moveIndex = Math.floor(random() * game.moves.length);
     const botMove = game.moves[moveIndex];
@@ -68,41 +69,46 @@ export function createMatches(random = Math.random, {
     return previousSize - pending.size;
   }
 
-  // Enforce the deadline on both clicks, even between cleanup runs.
-  function lookupForOpponent(id, user) {
+  // A click at the deadline must lose even if the timer hasn't run yet.
+  function lookup(id, user, role) {
     const match = pending.get(id);
     if (!match || now() >= match.expiresAt) {
       if (match) expire(id, match);
       return { error: 'This challenge has expired or is no longer active. Start a new round.' };
     }
-    if (match.opponent !== user) return { error: 'Only the challenged player can respond.' };
+    if (match[role] !== user) {
+      const error = role === 'player'
+        ? 'Only the challenger can withdraw this challenge.'
+        : 'Only the challenged player can respond.';
+      return { error };
+    }
     return { match };
   }
 
-  function accept(id, user, onExpire) {
-    const { match, error } = lookupForOpponent(id, user);
+  function decline(id, user) {
+    const { match, error } = lookup(id, user, 'opponent');
     if (error) return { error };
-    if (match.accepted) return { error: 'You already accepted this challenge.' };
-    match.accepted = true;
-    match.onExpire = onExpire;
-    debug('challengeAccepted');
-    return { moves: match.game.moves };
+    close(id, match, 'challengeDeclined');
+    return { player: match.player, opponent: match.opponent };
+  }
+
+  function cancel(id, user) {
+    const { match, error } = lookup(id, user, 'player');
+    if (error) return { error };
+    close(id, match, 'challengeCancelled');
+    return { player: match.player, opponent: match.opponent };
   }
 
   function finish(id, user, move) {
-    const { match, error } = lookupForOpponent(id, user);
+    const { match, error } = lookup(id, user, 'opponent');
     if (error) return { error };
-    if (!match.accepted) return { error: 'Accept the challenge first.' };
     if (!match.game.moves.includes(move)) return { error: 'Invalid move.' };
     debug('moveSubmitted');
     const outcome = match.game.resolve(match.move, move);
     // A repeated selection must not publish a second result.
-    pending.delete(id);
-    match.cancel();
-    debug('timerCancelled');
-    debug('matchCompleted');
+    close(id, match, 'matchCompleted');
     return { player: match.player, firstMove: match.move, outcome };
   }
 
-  return { start, accept, finish, removeExpired };
+  return { start, decline, cancel, finish, removeExpired };
 }

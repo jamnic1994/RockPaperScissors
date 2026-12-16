@@ -1,9 +1,8 @@
 import express from 'express';
 import { InteractionType, verifyKeyMiddleware } from 'discord-interactions';
-import { updateMessage } from './api.js';
 import { notice } from './interactions.js';
 
-export function interactionRoute({ appId, publicKey, handle, request, logger }) {
+export function interactionRoute({ publicKey, handle, logger }) {
   const verify = verifyKeyMiddleware(publicKey);
 
   // Give the verifier the original bytes so its promise covers JSON parsing too.
@@ -24,13 +23,10 @@ export function interactionRoute({ appId, publicKey, handle, request, logger }) 
       return res.send(notice('Invalid interaction. Please try again.').response);
     }
 
-    const { response, cleanup } = await handle(interaction);
+    const { response, afterResponse } = await handle(interaction);
     res.send(response);
-    if (!cleanup) return;
-
-    const endpoint = `webhooks/${appId}/${interaction.token}/messages/${messageId}`;
-    const operation = cleanup.method === 'DELETE' ? 'deleteInvitation' : 'clearMenu';
-    await updateMessage(request, endpoint, cleanup, operation, logger);
+    // Discord needs the acknowledgement before it can create or edit follow-ups.
+    await afterResponse?.();
   }
 
   function dispatch(req, res, next) {

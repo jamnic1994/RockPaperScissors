@@ -17,7 +17,7 @@ function start({ appId, publicKey, port, matches, logLevel }) {
   const rounds = createMatches(Math.random, { ...matches, debug: logger.debug });
   const handle = createHandler(games, rounds, appId, DiscordRequest, logger);
 
-  app.post('/interactions', interactionRoute({ appId, publicKey, handle, request: DiscordRequest, logger }));
+  app.post('/interactions', interactionRoute({ publicKey, handle, logger }));
 
   app.listen(port, () => logger.info('listening', { port }))
     .on('error', error => {
