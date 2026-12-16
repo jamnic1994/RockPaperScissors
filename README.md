@@ -12,7 +12,11 @@ Play a round of Rock Paper Scissors in Discord against the bot or another server
 
 Choose 🪨 Rock, 📄 Paper or ✂️ Scissors in the private prompt. **Cancel** closes it without posting anything. The prompt expires after five minutes. Selecting this application plays the bot. Selecting another bot, an unresolved user or yourself (by default) gives you a private error.
 
-Against the bot, the private prompt updates in place to show both moves and the result. Nothing is posted to the channel. Against another player, your selection starts the multiplayer countdown, updates the prompt with a private confirmation and posts an invitation to the channel.
+Against the bot, the private prompt updates in place to show both moves and the result. Nothing is posted to the channel.
+
+Select **🔄 Play Again** to choose another move in the same private message. **↩️ Back** restores your latest result without playing another round. After five minutes of inactivity, the replay controls disappear and the last result remains visible.
+
+Against another player, your selection starts the multiplayer countdown, updates the prompt with a private confirmation and posts an invitation to the channel.
 
 The invitation has four grey buttons. Choose 🪨 Rock, 📄 Paper or ✂️ Scissors to play immediately, or ❌ to decline. Everyone in the channel can see the buttons, but only the invited player can use them. The original invitation updates with the result or the reason the round ended. Only a completed round reveals both moves.
 
@@ -75,7 +79,7 @@ With `LOG_LEVEL=DEBUG`, a completed multiplayer round in development looks like 
 [2026-12-15T12:00:06.001Z] [DEBUG] Match completed
 ```
 
-Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Solo rounds emit `Bot match completed`. These events describe local match state and omit player identities, moves and interaction IDs.
+Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Solo rounds emit `Bot match completed`. Replay requests and timeouts emit `Play again requested` and `Replay expired`. These events describe local match state and omit player identities, moves and interaction IDs.
 
 | Minimum level | Events included |
 | --- | --- |
@@ -140,7 +144,7 @@ Update the endpoint whenever the tunnel URL changes. Restarting only the bot lea
 npm run register
 ```
 
-Run registration once during setup and again when command definitions change. To check the connection, run `/challenge` in a test channel and select a private move. You should see both moves in the same private message with the buttons removed. If upgrading from the version with the required `object` option, re-register to remove that option and add the user command.
+Run registration once during setup and again when command definitions change. To check the connection, run `/challenge` in a test channel and select a private move. You should see both moves in the same private message with **🔄 Play Again** available. If upgrading from the version with the required `object` option, re-register to remove that option and add the user command.
 
 ## Multiplayer limitations
 

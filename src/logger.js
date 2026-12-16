@@ -11,6 +11,8 @@ const messages = {
   invitationFailed: 'Could not publish the challenge invitation.',
   moveSubmitted: 'Move submitted',
   matchCompleted: 'Match completed',
+  playAgainRequested: 'Play again requested',
+  replayExpired: 'Replay expired',
   botMatchCompleted: 'Bot match completed',
   challengeExpired: 'Challenge expired',
   timerCancelled: 'Expiration timer cancelled',

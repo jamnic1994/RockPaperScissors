@@ -16,9 +16,10 @@ function challenge(id, name, opponent) {
   };
 }
 
+let clickId = 0;
 function click(user, control, move) {
   return {
-    type: InteractionType.MESSAGE_COMPONENT, token: 'synthetic', user: { id: user },
+    id: `click-${++clickId}`, type: InteractionType.MESSAGE_COMPONENT, token: 'synthetic', user: { id: user },
     data: { custom_id: control.custom_id, component_type: control.type, values: [move] },
   };
 }
@@ -128,7 +129,8 @@ for (const [index, choice, summary] of [
     for (const command of [implicit, explicit, contextChallenge('bot')]) {
       const reply = choose(handle, command, index);
       assert.equal(reply.response.type, InteractionResponseType.UPDATE_MESSAGE);
-      assert.deepEqual(reply.response.data.components, []);
+      assert.equal(controlOf(reply).label, 'Play Again');
+      assert.equal(controlOf(reply).emoji.name, '🔄');
       assert.equal(reply.response.data.content, [
         '🎮 **Rock Paper Scissors**', '',
         `You chose ${choice}.`, 'The bot chose 🪨 **Rock**.', '', summary,
@@ -457,4 +459,103 @@ test('abandoned prompts expire privately without opening a match', () => {
   assert.equal(calls[0].path, 'webhooks/bot/original/messages/@original');
   assert.deepEqual(calls[0].body.components, []);
   assert.match(handle(click('1', controlOf(picker))).response.data.content, /no longer active/);
+});
+
+test('Play Again and Back reuse the private message and only a move starts another game', () => {
+  const rolls = [0, 0.5];
+  const handle = createHandler(games, createMatches(() => rolls.shift()), 'bot');
+  const first = choose(handle, challenge('a', 'challenge'), 0);
+  const replay = handle(click('1', controlOf(first)));
+  const buttons = replay.response.data.components[0].components;
+  assert.deepEqual(buttons.map(b => b.emoji.name), ['🪨', '📄', '✂️', '↩️']);
+  assert.equal(buttons[3].label, 'Back');
+  const restored = handle(click('1', buttons[3]));
+  assert.equal(restored.response.data.content, first.response.data.content);
+  assert.equal(controlOf(restored).label, 'Play Again');
+  assert.notEqual(controlOf(restored).custom_id, controlOf(first).custom_id);
+  assert.deepEqual(rolls, [0.5]);
+
+  const next = handle(click('1', controlOf(restored)));
+  const second = handle(click('1', controlOf(next)));
+  assert.match(second.response.data.content, /The bot wins!.*Paper covers rock/);
+  assert.equal(rolls.length, 0);
+  const thirdPicker = handle(click('1', controlOf(second)));
+  const latest = handle(click('1', thirdPicker.response.data.components[0].components[3]));
+  assert.equal(latest.response.data.content, second.response.data.content);
+  for (const reply of [first, replay, restored, next, second, thirdPicker, latest]) {
+    assert.equal(reply.response.type, InteractionResponseType.UPDATE_MESSAGE);
+    assert.equal(reply.afterResponse, undefined);
+  }
+});
+
+test('replay controls reject other users, wrong actions, stale clicks and restarts', () => {
+  const { handle, calls, timers } = session();
+  const again = controlOf(choose(handle, challenge('a', 'challenge'), 1));
+  const wrong = { ...again, custom_id: again.custom_id.replace('again:', 'pick:') + ':0' };
+  const rejected = reply => {
+    assert.equal(reply.response.data.flags, InteractionResponseFlags.EPHEMERAL);
+    assert.equal(reply.afterResponse, undefined);
+  };
+  rejected(handle(click('2', again)));
+  rejected(handle(click('1', wrong)));
+  rejected(session().handle(click('1', again)));
+  const replay = handle(click('1', again));
+  rejected(handle(click('1', again)));
+  const [move, , , back] = replay.response.data.components[0].components;
+  rejected(handle(click('2', back)));
+  rejected(handle(click('2', move)));
+  rejected(handle(click('1', { ...back, custom_id: back.custom_id.replace('back:', 'cancel:') })));
+  const result = handle(click('1', move));
+  assert.equal(controlOf(result).label, 'Play Again');
+  rejected(handle(click('1', move)));
+  rejected(handle(click('1', back)));
+  assert.equal(timers.size, 1);
+  assert.equal(calls.length, 0);
+});
+
+for (const screen of ['result', 'picker', 'back']) {
+  test(`five minutes of inactivity on the replay ${screen} keeps the last result without controls`, () => {
+    const { handle, advance, calls, timers } = session();
+    const result = choose(handle, challenge('a', 'challenge'), 2);
+    let current = result;
+    if (screen !== 'result') {
+      advance(299_999);
+      current = handle(click('1', controlOf(result)));
+    }
+    if (screen === 'back') {
+      advance(299_999);
+      current = handle(click('1', current.response.data.components[0].components[3]));
+    }
+    advance(299_999);
+    assert.equal(calls.length, 0);
+    assert.equal(timers.size, 1);
+    advance(1);
+    assert.equal(timers.size, 0);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].method, 'PATCH');
+    assert.equal(calls[0].path, 'webhooks/bot/synthetic/messages/@original');
+    assert.equal(calls[0].body.content, result.response.data.content);
+    assert.deepEqual(calls[0].body.components, []);
+    assert.match(handle(click('1', controlOf(current))).response.data.content, /no longer active/);
+  });
+}
+
+test('a click at the replay deadline closes the result even if the timer is delayed', () => {
+  let time = 0;
+  const callbacks = [];
+  const handle = createHandler(games, createMatches(), 'bot', assert.fail, undefined, {
+    now: () => time,
+    schedule(callback) {
+      callbacks.push(callback);
+      return () => {};
+    },
+  });
+  const result = choose(handle, challenge('a', 'challenge'), 0);
+  time = 300_000;
+  const expired = handle(click('1', controlOf(result)));
+  assert.equal(expired.response.type, InteractionResponseType.UPDATE_MESSAGE);
+  assert.equal(expired.response.data.content, result.response.data.content);
+  assert.deepEqual(expired.response.data.components, []);
+  for (const callback of callbacks) assert.equal(callback(), undefined);
+  assert.match(handle(click('1', controlOf(result))).response.data.content, /no longer active/);
 });

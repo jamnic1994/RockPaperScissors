@@ -13,10 +13,13 @@ const button = (custom_id, name, label) => ({
   ...(name && { emoji: { name } }), ...(label && { label }),
 });
 
-function moveControls(id, moves, privatePicker = false) {
+function moveControls(id, moves, mode = 'invitation') {
+  const privatePicker = mode !== 'invitation';
   const action = privatePicker ? 'pick' : 'play';
-  const exit = privatePicker ? button(`cancel:${id}`, null, 'Cancel') : button(`decline:${id}`, '❌');
-  // Reserve the fifth button for Cancel or Decline.
+  let exit = button(`decline:${id}`, '❌');
+  if (mode === 'initial') exit = button(`cancel:${id}`, null, 'Cancel');
+  if (mode === 'replay') exit = button(`back:${id}`, '↩️', 'Back');
+  // Reserve the fifth button for leaving the current screen.
   if (moves.length > 4) {
     return [row([{
       type: Component.STRING_SELECT, custom_id: `${privatePicker ? 'choose' : 'select'}:${id}`,
@@ -94,17 +97,17 @@ function selectedMove(moves, select, index, values) {
   if (/^\d+$/.test(choice) && Object.hasOwn(moves, choice)) return moves[choice];
 }
 
-const pickerLifetimeMs = 5 * 60 * 1000;
-function schedulePicker(callback, delay) {
+const privateLifetimeMs = 5 * 60 * 1000;
+function schedulePrivateExpiry(callback, delay) {
   const timer = setTimeout(callback, delay);
   timer.unref();
   return () => clearTimeout(timer);
 }
 
 export function createHandler(games, matches, appId, request, logger = createLogger(), {
-  now = () => performance.now(), schedule = schedulePicker,
+  now = () => performance.now(), schedule = schedulePrivateExpiry,
 } = {}) {
-  const pickers = new Map();
+  const privateViews = new Map();
   // Keep Discord reply addresses outside match state and release them on every terminal action.
   const invitations = new Map();
 
@@ -149,43 +152,75 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (error) return notice(error);
     const policyError = matches.opponentError(player, opponent);
     if (policyError) return notice(policyError);
-    if (pickers.has(id) || invitations.has(id)) return notice('This challenge is already active.');
+    if (privateViews.has(id) || invitations.has(id)) return notice('This challenge is already active.');
 
-    // A private prompt can be dismissed without an interaction. Bound its lifetime independently.
-    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
-    const picker = { player, opponent, game, expiresAt: now() + pickerLifetimeMs };
-    pickers.set(id, picker);
-    picker.cancelTimer = schedule(() => {
-      if (pickers.get(id) !== picker) return;
-      pickers.delete(id);
-      return edit(endpoint, 'Move selection expired.', 'updateConfirmation');
-    }, pickerLifetimeMs);
-    const targetName = opponent ? `<@${opponent}>` : 'the bot';
-    return message(`🎮 **${game.name}** vs ${targetName}\nChoose your move.`, moveControls(id, game.moves, true), true);
+    return showPrivate(id, token, { player, game, opponent, mode: 'initial' });
   }
 
-  function pick(id, player, token, action, index, values) {
-    const picker = pickers.get(id);
-    if (!picker) return notice('This move selection is no longer active. Start a new round.');
-    if (player !== picker.player) return notice('Only the challenger can choose this move.');
-    const { game, opponent } = picker;
-    const expired = now() >= picker.expiresAt;
-    const move = selectedMove(game.moves, action === 'choose', index, values);
-    if (!expired && action !== 'cancel' && !move) return notice('Invalid move.');
+  function expiredContent(view) {
+    if (view.result) logger.debug('replayExpired');
+    return view.result ?? 'Move selection expired.';
+  }
 
-    // Consume the picker before any Discord writes so two clicks cannot start two games.
-    pickers.delete(id);
-    picker.cancelTimer();
-    if (expired || action === 'cancel') {
-      const text = expired ? 'Move selection expired.' : 'Challenge cancelled.';
-      return { response: { type: Response.UPDATE_MESSAGE, data: closed(text) } };
+  function showPrivate(id, token, view) {
+    // Each update uses the latest interaction's ID and webhook. Old clicks cannot
+    // consume the new controls, even after returning to the same result with Back.
+    const { game, opponent, mode, result } = view;
+    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
+    view.expiresAt = now() + privateLifetimeMs;
+    privateViews.set(id, view);
+    view.cancelTimer = schedule(() => {
+      if (privateViews.get(id) !== view) return;
+      privateViews.delete(id);
+      return edit(endpoint, expiredContent(view), 'updateConfirmation');
+    }, privateLifetimeMs);
+
+    const target = opponent ? `<@${opponent}>` : 'the bot';
+    const prompt = `🎮 **${game.name}** vs ${target}\nChoose your move.`;
+    if (mode === 'initial') return message(prompt, moveControls(id, game.moves, mode), true);
+
+    const content = mode === 'result' ? result : prompt;
+    const components = mode === 'result'
+      ? [row([button(`again:${id}`, '🔄', 'Play Again')])]
+      : moveControls(id, game.moves, mode);
+    return { response: { type: Response.UPDATE_MESSAGE, data: { content, components } } };
+  }
+
+  function privateAction(id, player, interaction, action, index) {
+    const view = privateViews.get(id);
+    if (!view) return notice('This move selection is no longer active. Start a new round.');
+    if (player !== view.player) return notice('Only the challenger can use these controls.');
+    const { game, opponent, mode, result } = view;
+    const { id: nextId, token, data } = interaction;
+    const expired = now() >= view.expiresAt;
+    const move = selectedMove(game.moves, action === 'choose', index, data.values);
+    const exit = mode === 'initial' ? 'cancel' : 'back';
+    const valid = mode === 'result' ? action === 'again' : action === exit || move !== undefined;
+    if (!expired && !valid) return notice('Invalid move.');
+    if (!opponent && (!hasText(nextId) || privateViews.has(nextId))) {
+      return notice('Invalid interaction. Please try again.');
     }
-    if (!opponent) {
-      const round = matches.start(id, game, player, move);
-      // Updating the original picker preserves its private visibility and removes the buttons.
-      return { response: { type: Response.UPDATE_MESSAGE, data: closed(botResult(game, move, round)) } };
+
+    // Consume the old controls before starting a round or showing the next screen.
+    privateViews.delete(id);
+    view.cancelTimer();
+    if (expired) {
+      return { response: { type: Response.UPDATE_MESSAGE, data: closed(expiredContent(view)) } };
     }
-    return startChallenge(id, game, player, move, opponent, token);
+    if (action === 'cancel') {
+      return { response: { type: Response.UPDATE_MESSAGE, data: closed('Challenge cancelled.') } };
+    }
+    if (action === 'again') {
+      logger.debug('playAgainRequested');
+      return showPrivate(nextId, token, { player, game, result, mode: 'replay' });
+    }
+    if (action === 'back') {
+      return showPrivate(nextId, token, { player, game, result, mode: 'result' });
+    }
+    if (opponent) return startChallenge(id, game, player, move, opponent, token);
+
+    const round = matches.start(id, game, player, move);
+    return showPrivate(nextId, token, { player, game, mode: 'result', result: botResult(game, move, round) });
   }
 
   function startChallenge(id, game, player, move, opponent, token) {
@@ -224,8 +259,9 @@ export function createHandler(games, matches, appId, request, logger = createLog
     };
   }
 
-  function respond(data, player, token) {
-    const parts = /^(pick|choose|cancel|play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
+  function respond(interaction, player) {
+    const { data } = interaction;
+    const parts = /^(pick|choose|cancel|again|back|play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
     if (!parts) return notice('Unknown action.');
     const [, action, id, index] = parts;
     const select = action === 'select' || action === 'choose';
@@ -234,8 +270,8 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (data.component_type !== expected || needsIndex !== (index !== undefined)) {
       return notice('Invalid challenge.');
     }
-    if (['pick', 'choose', 'cancel'].includes(action)) {
-      return pick(id, player, token, action, index, data.values);
+    if (['pick', 'choose', 'cancel', 'again', 'back'].includes(action)) {
+      return privateAction(id, player, interaction, action, index);
     }
     const invitation = invitations.get(id);
     if (!invitation) return notice('This challenge has expired or is no longer active. Start a new round.');
@@ -289,6 +325,6 @@ export function createHandler(games, matches, appId, request, logger = createLog
     }
 
     if (!hasText(data.custom_id)) return notice('Unknown action.');
-    return respond(data, player, token);
+    return respond(interaction, player);
   };
 }
