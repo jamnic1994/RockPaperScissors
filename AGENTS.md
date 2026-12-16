@@ -79,9 +79,10 @@ Keep validators independent of runtime environment access. Registration only nee
 
 - Only `app.js` reads `ALLOW_SELF_CHALLENGES` (default `false`). Enforce this policy in `src/matches.js` before storing a match or scheduling a timer. Resolve opponents and reject unrelated bots in `src/discord/interactions.js`. Preserve bot play when the opponent is omitted or the application is selected. Use synthetic resolved users in offline tests.
 
-- Only `app.js` reads `CHALLENGE_TIMEOUT_SECONDS` (1–840 seconds, default 300). Keep one cancellable timer per multiplayer round in `src/matches.js` and check the same deadline on acceptance and submission. Acceptance switches the expiration callback to the private menu. Keep Discord edits in `src/discord/interactions.js`. Inject a clock, scheduler and fake request function to test automatic expiration offline.
+- Only `app.js` reads `CHALLENGE_TIMEOUT_SECONDS` (1–840 seconds, default 300). Keep one cancellable timer per multiplayer round in `src/matches.js`. Check the deadline and actor before any transition. The opponent plays or declines and the challenger withdraws. Remove the match synchronously and cancel the timer before awaiting Discord.
+- Keep Discord edits in `src/discord/interactions.js`. Send **Withdraw Challenge** only in the private original response and publish the invitation after acknowledgement. Never expose the selected move publicly until completion. Clear both messages' controls on every terminal action. Test with an injected clock, scheduler and simulated REST requests.
 
-- Keep Rock Paper Scissors moves and scoring in `src/games/rock-paper-scissors.js`. Use lowercase move identifiers consistently in the rules, command choices and private menus.
+- Keep Rock Paper Scissors moves and scoring in `src/games/rock-paper-scissors.js`. Use lowercase move identifiers in the rules and command choices. Map button indices to the registered strategy's moves in the Discord adapter.
 - Follow the game strategy contract in README.md. Each dependency-free strategy in `src/games/` exposes `name`, `moves` and a pure `resolve(first, second)` function. Register it in `src/games/index.js`.
 - Keep random bot move selection and match state in `src/matches.js`. Pass both moves explicitly to `resolve`. Return `{ winner: null }` for a draw or a zero-based winner index and a verb for a win, such as `{ winner: 0, verb: 'covers' }`.
 - Cover all nine ordered Rock Paper Scissors move pairs in `test/games.test.js`, including three draws and each winning combination in both orders.

@@ -82,19 +82,18 @@ test('cleanup ignores only confirmed missing messages and logs other failures sa
     const request = createDiscordRequest(() => new Response(JSON.stringify({ code }), {
       status, headers: { 'Retry-After': delay },
     }));
-    const options = operation === 'deleteInvitation' ? { method: 'DELETE' } : edit;
-    await updateMessage(request, 'private endpoint', options, operation, logger);
+    await updateMessage(request, 'private endpoint', edit, operation, logger);
   }
-  await cleanup(404, 10008, 'deleteInvitation');
+  await cleanup(404, 10008, 'updateInvitation');
   await cleanup(404, 10008, 'expireChallenge');
   assert.equal(entries.length, 0);
-  await cleanup(404, 10015, 'deleteInvitation');
-  await cleanup(401, 0, 'clearMenu');
+  await cleanup(404, 10015, 'updateInvitation');
+  await cleanup(401, 0, 'updateConfirmation');
   await cleanup(429, 0, 'expireChallenge', '4');
   await cleanup(429, 0, 'expireChallenge', 'private');
   assert.deepEqual(entries.map(e => [e.level, e.operation, e.kind, e.status, e.retryAfterSeconds]), [
-    ['WARN', 'deleteInvitation', 'notFound', 404, undefined],
-    ['ERROR', 'clearMenu', 'unauthorized', 401, undefined],
+    ['WARN', 'updateInvitation', 'notFound', 404, undefined],
+    ['ERROR', 'updateConfirmation', 'unauthorized', 401, undefined],
     ['WARN', 'expireChallenge', 'rateLimited', 429, 4],
     ['WARN', 'expireChallenge', 'rateLimited', 429, undefined],
   ]);

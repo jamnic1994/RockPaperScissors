@@ -11,14 +11,12 @@ test('only successful transitions emit lifecycle events, without match details',
   matches.start('solo', game, '1', 'rock');
   matches.start('invalid', game, '1', 'rock', '1');
   matches.start('a', game, '1', 'rock', '2');
-  matches.accept('a', '3');
-  matches.accept('a', '2');
-  matches.accept('a', '2');
+  matches.finish('a', '3', 'rock');
   matches.finish('a', '2', 'invalid');
   matches.finish('a', '2', 'paper');
   matches.finish('a', '2', 'paper');
   assert.deepEqual(calls, [
-    ['botMatchCompleted'], ['challengeCreated'], ['challengeAccepted'],
+    ['botMatchCompleted'], ['challengeCreated'],
     ['moveSubmitted'], ['timerCancelled'], ['matchCompleted'],
   ]);
 });
@@ -37,14 +35,12 @@ test('timer and late-click expiration each emit one event and no completion', ()
   });
   matches.start('a', game, '1', 'paper', '2');
   matches.start('b', game, '1', 'paper', '2');
-  matches.accept('b', '2');
   time = 300_000;
   timers[0]();
-  matches.accept('a', '2');
   matches.finish('b', '2', 'rock');
   timers[1]();
   assert.deepEqual(events, [
-    'challengeCreated', 'challengeCreated', 'challengeAccepted', 'challengeExpired', 'challengeExpired',
+    'challengeCreated', 'challengeCreated', 'challengeExpired', 'challengeExpired',
   ]);
 });
 
@@ -56,7 +52,7 @@ test('self-challenges are disabled by default and explicit false never schedules
     });
     const result = matches.start('a', game, '1', 'rock', '1');
     assert.match(result.error, /challenge yourself/);
-    assert.match(matches.accept('a', '1').error, /no longer active/);
+    assert.match(matches.cancel('a', '1').error, /no longer active/);
   }
 });
 
@@ -64,7 +60,6 @@ test('enabled self-challenges share the normal deadline', () => {
   let time = 0;
   const matches = createMatches(Math.random, { allowSelfChallenges: true, now: () => time });
   matches.start('a', game, '1', 'rock', '1');
-  assert.deepEqual(matches.accept('a', '1').moves, game.moves);
   time = 300_000;
   assert.match(matches.finish('a', '1', 'rock').error, /expired/);
 });
@@ -82,39 +77,36 @@ test('the default deadline is five minutes from creation', () => {
   matches.start('b', game, '1', 'rock', '2');
 
   time += 299_999;
-  assert.deepEqual(matches.accept('a', '2').moves, game.moves);
   assert.deepEqual(matches.finish('a', '2', 'rock').outcome, { winner: null });
   time += 1;
-  assert.match(matches.accept('b', '2').error, /expired/);
+  assert.match(matches.decline('b', '2').error, /expired/);
   assert.equal(matches.removeExpired(), 0);
 });
 
-test('accepting just before the deadline does not extend it', () => {
+test('an unauthorised click does not extend the deadline', () => {
   let time = 0;
   const matches = createMatches(Math.random, { timeoutSeconds: '2', now: () => time });
   matches.start('a', game, '1', 'paper', '2');
   time = 1999;
-  assert.deepEqual(matches.accept('a', '2').moves, game.moves);
+  assert.match(matches.cancel('a', '2').error, /challenger/);
   time = 2000;
   assert.match(matches.finish('a', '2', 'rock').error, /expired/);
   assert.equal(matches.removeExpired(), 0);
 });
 
-test('cleanup removes unanswered and accepted invitations while preserving newer rounds', () => {
+test('cleanup removes old invitations while preserving newer rounds', () => {
   let time = 0;
   const matches = createMatches(Math.random, { timeoutSeconds: 1, now: () => time });
   matches.start('a', game, '1', 'rock', '2');
   matches.start('b', game, '1', 'rock', '2');
-  matches.accept('b', '2');
   time = 500;
   matches.start('c', game, '1', 'rock', '2');
 
   time = 1000;
   assert.equal(matches.removeExpired(), 2);
   assert.equal(matches.removeExpired(), 0);
-  assert.match(matches.accept('a', '2').error, /no longer active/);
+  assert.match(matches.cancel('a', '1').error, /no longer active/);
   assert.match(matches.finish('b', '2', 'paper').error, /no longer active/);
-  assert.deepEqual(matches.accept('c', '2').moves, game.moves);
   assert.equal(matches.finish('c', '2', 'paper').outcome.winner, 1);
 });
 
@@ -123,3 +115,39 @@ test('invalid timeout configuration fails at startup', () => {
     assert.throws(() => createMatches(Math.random, { timeoutSeconds }), /CHALLENGE_TIMEOUT_SECONDS/);
   }
 });
+
+for (const [action, actor, denied, event] of [
+  ['decline', '2', '1', 'challengeDeclined'],
+  ['cancel', '1', '2', 'challengeCancelled'],
+]) {
+  test(`${action} checks roles and ends the match exactly once`, () => {
+    const events = [];
+    let timer;
+    let cancelled = 0;
+    const matches = createMatches(Math.random, {
+      debug: name => events.push(name),
+      schedule(callback) {
+        timer = callback;
+        return () => cancelled++;
+      },
+    });
+    matches.start('a', game, '1', 'rock', '2', () => assert.fail('Unexpected expiration'));
+    for (const user of [denied, '3']) assert.ok(matches[action]('a', user).error);
+    assert.equal(cancelled, 0);
+    assert.deepEqual(matches[action]('a', actor), { player: '1', opponent: '2' });
+    timer();
+    assert.equal(cancelled, 1);
+    assert.ok(matches.cancel('a', '1').error);
+    assert.ok(matches.decline('a', '2').error);
+    assert.ok(matches.finish('a', '2', 'rock').error);
+    assert.deepEqual(events, ['challengeCreated', 'timerCancelled', event]);
+  });
+
+  test(`${action} loses at the exact deadline`, () => {
+    let time = 0;
+    const matches = createMatches(Math.random, { now: () => time });
+    matches.start('a', game, '1', 'rock', '2');
+    time = 300_000;
+    assert.match(matches[action]('a', actor).error, /expired/);
+  });
+}

@@ -3,21 +3,41 @@ import {
   MessageComponentTypes as Component, ButtonStyleTypes,
 } from 'discord-interactions';
 import { label } from './commands.js';
-import { updateMessage } from './api.js';
+import { failureFields, updateMessage } from './api.js';
 import { createLogger } from '../logger.js';
 
-// Component interactions have their own IDs. Carry the original command ID in each control.
-const ACCEPT_PREFIX = 'accept_button_';
-const CHOICE_PREFIX = 'select_choice_';
+const icons = new Map([['rock', '🪨'], ['paper', '📄'], ['scissors', '✂️']]);
+const row = components => ({ type: Component.ACTION_ROW, components });
+const button = (custom_id, name, label) => ({
+  type: Component.BUTTON, style: ButtonStyleTypes.SECONDARY, custom_id,
+  ...(name && { emoji: { name } }), ...(label && { label }),
+});
 
-function message(content, control, ephemeral = false) {
+function invitationControls(id, moves) {
+  const decline = button(`decline:${id}`, '❌');
+  // A single Discord row fits four moves plus Decline. Larger games use a select.
+  if (moves.length > 4) {
+    return [row([{
+      type: Component.STRING_SELECT, custom_id: `select:${id}`,
+      options: moves.map((move, index) => ({ label: label(move), value: String(index) })),
+    }]), row([decline])];
+  }
+  const choices = moves.map((move, index) => {
+    const icon = icons.get(move);
+    return button(`play:${id}:${index}`, icon, icon ? undefined : label(move));
+  });
+  return [row([...choices, decline])];
+}
+
+function message(content, components = [], ephemeral = false) {
   const data = { content };
   if (ephemeral) data.flags = InteractionResponseFlags.EPHEMERAL;
-  if (control) data.components = [{ type: Component.ACTION_ROW, components: [control] }];
+  if (components.length) data.components = components;
   return { response: { type: Response.CHANNEL_MESSAGE_WITH_SOURCE, data } };
 }
 
-export const notice = text => message(text, null, true);
+const closed = content => ({ content, components: [], allowed_mentions: { parse: [] } });
+export const notice = text => message(text, [], true);
 const hasText = value => typeof value === 'string' && value.trim().length > 0;
 
 function resolveOpponent(option, users, appId) {
@@ -36,26 +56,51 @@ function resolveOpponent(option, users, appId) {
   return { opponent: id };
 }
 
-function result(players, moves, { winner, verb }) {
-  const choices = players.map((player, i) => `${player} chose **${moves[i]}**.`);
-  if (winner === null) return message([...choices, '', 'Draw!'].join('\n'));
+function displayMove(move) {
+  const icon = icons.get(move);
+  return icon ? `${icon} **${label(move)}**` : `**${label(move)}**`;
+}
+
+function resultText(players, moves, { winner, verb }, multiplayer = false) {
+  const choices = players.map((player, i) => {
+    const choice = multiplayer ? displayMove(moves[i]) : `**${moves[i]}**`;
+    return `${player} chose ${choice}.`;
+  });
+  if (winner === null) return [...choices, '', 'Draw!'].join('\n');
 
   const losingMove = moves[1 - winner];
   const summary = `${players[winner]} wins! ${label(moves[winner])} ${verb} ${losingMove}.`;
-  return message([...choices, '', summary].join('\n'));
+  return [...choices, '', summary].join('\n');
 }
 
 export function createHandler(games, matches, appId, request, logger = createLogger()) {
-  // Each reply, including the private menu, belongs to the interaction that created it.
-  // Retain only its edit endpoint until the round finishes or changes phase.
-  function expirationEdit(token, content) {
-    if (!request) return;
-    const endpoint = `webhooks/${appId}/${token}/messages/@original`;
-    const edit = {
-      method: 'PATCH',
-      body: { content, components: [], allowed_mentions: { parse: [] } },
-    };
-    return () => updateMessage(request, endpoint, edit, 'expireChallenge', logger);
+  // Keep Discord reply addresses outside match state and release them on every terminal action.
+  const invitations = new Map();
+
+  function edit(endpoint, content, operation) {
+    return updateMessage(request, endpoint, { method: 'PATCH', body: closed(content) }, operation, logger);
+  }
+
+  async function updatePublic(invitation, content, operation) {
+    // Withdrawal or expiration can win while Discord is still creating the public reply.
+    const endpoint = await invitation.publicEndpoint;
+    if (endpoint) await edit(endpoint, content, operation);
+  }
+
+  async function publish(id, player, webhook, invitation, body) {
+    try {
+      const response = await request(webhook, { method: 'POST', body });
+      const { id: messageId } = await response.json();
+      if (!hasText(messageId)) throw new Error('Missing invitation ID');
+      return `${webhook}/messages/${messageId}`;
+    } catch (error) {
+      logger.error('invitationFailed', failureFields(error, 'publishInvitation'));
+      if (invitations.get(id) !== invitation) return;
+      const result = matches.cancel(id, player);
+      if (result.error) return;
+      invitations.delete(id);
+      await edit(invitation.privateEndpoint, 'Could not send the challenge. Please try again.', 'updateConfirmation');
+    }
   }
 
   function startChallenge(id, data, player, token) {
@@ -72,53 +117,91 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (!game.moves.includes(move)) return notice('Invalid move.');
     const { opponent, error } = resolveOpponent(option('opponent'), data.resolved?.users, appId);
     if (error) return notice(error);
-    const onExpire = opponent
-      ? expirationEdit(token, `Challenge expired. <@${opponent}> did not accept <@${player}>'s challenge in time.`)
-      : undefined;
-    const round = matches.start(id, game, player, move, opponent, onExpire);
-    if (round?.error) return notice(round.error);
-    if (round) {
-      return result([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome);
+    if (!opponent) {
+      const round = matches.start(id, game, player, move);
+      return message(resultText([`<@${player}>`, 'The bot'], [move, round.botMove], round.outcome));
     }
 
-    // Keep the challenger's move in match state until the opponent submits theirs.
-    return message(`${game.name} challenge from <@${player}> to <@${opponent}>!`, {
-      type: Component.BUTTON,
-      custom_id: `${ACCEPT_PREFIX}${id}`,
-      label: 'Accept',
-      style: ButtonStyleTypes.PRIMARY,
+    const webhook = `webhooks/${appId}/${token}`;
+    const invitation = { moves: game.moves, privateEndpoint: `${webhook}/messages/@original` };
+    const round = matches.start(id, game, player, move, opponent, () => {
+      invitations.delete(id);
+      const content = `Challenge expired. <@${opponent}> did not respond to <@${player}> in time.`;
+      return Promise.all([
+        edit(invitation.privateEndpoint, 'Challenge expired.', 'expireChallenge'),
+        updatePublic(invitation, content, 'expireChallenge'),
+      ]);
     });
-  }
-
-  function acceptChallenge(key, player, token) {
-    const onExpire = expirationEdit(token, 'Challenge expired. You did not submit a move in time.');
-    const { moves, error } = matches.accept(key, player, onExpire);
-    if (error) return notice(error);
-
-    // Only a successful acceptance replaces the public invitation with a private menu.
-    const menu = message('Choose your move.', {
-      type: Component.STRING_SELECT,
-      custom_id: `${CHOICE_PREFIX}${key}`,
-      options: moves.map(value => ({ label: label(value), value })),
-    }, true);
-    return { ...menu, cleanup: { method: 'DELETE' } };
-  }
-
-  function submitMove(key, player, move) {
-    const round = matches.finish(key, player, move);
     if (round.error) return notice(round.error);
+    invitations.set(id, invitation);
 
-    // The result is public. The PATCH only removes the controls from the private menu.
-    const reply = result(
-      [`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome,
+    const deadline = Math.ceil(Date.now() / 1000) + round.timeoutSeconds;
+    const expires = `⏳ Expires <t:${deadline}:R>`;
+    const confirmation = message(
+      `**Challenge sent to <@${opponent}>**\nYour move: ${displayMove(move)}\n${expires}`,
+      [row([button(`withdraw:${id}`, '↩️', 'Withdraw Challenge')])], true,
     );
+    // The private original is editable via @original. Only the public follow-up mentions the opponent.
+    const body = {
+      content: `🎮 **${game.name}**\n<@${player}> has challenged <@${opponent}>!\nChoose a move to play or ❌ to decline.\n${expires}`,
+      components: invitationControls(id, game.moves),
+      allowed_mentions: { users: [opponent] },
+    };
     return {
-      ...reply,
-      cleanup: {
-        method: 'PATCH',
-        body: { content: 'Move submitted.', components: [] },
+      ...confirmation,
+      async afterResponse() {
+        invitation.publicEndpoint = publish(id, player, webhook, invitation, body);
+        await invitation.publicEndpoint;
       },
     };
+  }
+
+  function respond(data, player) {
+    const parts = /^(play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
+    if (!parts) return notice('Unknown action.');
+    const [, action, id, index] = parts;
+    const select = action === 'select';
+    const expected = select ? Component.STRING_SELECT : Component.BUTTON;
+    if (data.component_type !== expected || (action === 'play') !== (index !== undefined)) {
+      return notice('Invalid challenge.');
+    }
+    const invitation = invitations.get(id);
+    if (!invitation) return notice('This challenge has expired or is no longer active. Start a new round.');
+
+    // Update the clicked message directly. Only the other message needs a REST edit.
+    function complete(publicText, privateText) {
+      invitations.delete(id);
+      const withdraw = action === 'withdraw';
+      return {
+        response: { type: Response.UPDATE_MESSAGE, data: closed(withdraw ? privateText : publicText) },
+        afterResponse: () => withdraw
+          ? updatePublic(invitation, publicText, 'updateInvitation')
+          : edit(invitation.privateEndpoint, privateText, 'updateConfirmation'),
+      };
+    }
+
+    if (action === 'withdraw') {
+      const round = matches.cancel(id, player);
+      if (round.error) return notice(round.error);
+      return complete(`<@${player}> withdrew their challenge to <@${round.opponent}>.`, 'Challenge withdrawn.');
+    }
+    if (action === 'decline') {
+      const round = matches.decline(id, player);
+      if (round.error) return notice(round.error);
+      return complete(`<@${player}> declined the challenge from <@${round.player}>.`, 'Challenge declined.');
+    }
+
+    if (select !== (invitation.moves.length > 4)) return notice('Invalid challenge.');
+    if (select && (!Array.isArray(data.values) || data.values.length !== 1 || !hasText(data.values[0]))) {
+      return notice('Choose one move and try again.');
+    }
+    const choice = select ? data.values[0] : index;
+    if (!/^\d+$/.test(choice) || !Object.hasOwn(invitation.moves, choice)) return notice('Invalid move.');
+    const move = invitation.moves[choice];
+    const round = matches.finish(id, player, move);
+    if (round.error) return notice(round.error);
+    const text = resultText([`<@${round.player}>`, `<@${player}>`], [round.firstMove, move], round.outcome, true);
+    return complete(text, 'Challenge completed.');
   }
 
   return function handle(interaction) {
@@ -138,25 +221,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
       return startChallenge(id, data, player, token);
     }
 
-    const component = data.custom_id;
-    if (!hasText(component)) return notice('Unknown action.');
-    if (component.startsWith(ACCEPT_PREFIX)) {
-      const key = component.slice(ACCEPT_PREFIX.length);
-      if (!hasText(key) || (data.component_type !== undefined && data.component_type !== Component.BUTTON)) {
-        return notice('Invalid challenge.');
-      }
-      return acceptChallenge(key, player, token);
-    }
-    if (component.startsWith(CHOICE_PREFIX)) {
-      const key = component.slice(CHOICE_PREFIX.length);
-      if (!hasText(key) || (data.component_type !== undefined && data.component_type !== Component.STRING_SELECT)) {
-        return notice('Invalid challenge.');
-      }
-      if (!Array.isArray(data.values) || data.values.length !== 1 || !hasText(data.values[0])) {
-        return notice('Choose one move and try again.');
-      }
-      return submitMove(key, player, data.values[0]);
-    }
-    return notice('Unknown action.');
+    if (!hasText(data.custom_id)) return notice('Unknown action.');
+    return respond(data, player);
   };
 }

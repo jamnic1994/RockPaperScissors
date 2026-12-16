@@ -8,7 +8,7 @@ test('Discord diagnostic fields must be approved values on a Discord failure eve
     operation: 'private', kind: 'private', status: 999, retryAfterSeconds: 5,
   });
   logger.warn('cleanupFailed', { status: 429, retryAfterSeconds: 'private' });
-  logger.error('startupFailed', { operation: 'clearMenu', kind: 'network', status: 403 });
+  logger.error('startupFailed', { operation: 'updateConfirmation', kind: 'network', status: 403 });
   assert.deepEqual(entries.map(({ level, timestamp, message, ...fields }) => fields), [
     {}, { status: 429 }, {},
   ]);
