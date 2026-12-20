@@ -8,6 +8,7 @@ const messages = {
   challengeCreated: 'Challenge created',
   challengeDeclined: 'Challenge declined',
   challengeCancelled: 'Challenge withdrawn',
+  challengeAborted: 'Challenge aborted after invitation failure',
   invitationFailed: 'Could not publish the challenge invitation.',
   moveSubmitted: 'Move submitted',
   matchCompleted: 'Match completed',
