@@ -166,7 +166,8 @@ The bot uses the Strategy pattern for games in which two players each choose one
 | [Game strategies](src/games/) | Define legal moves and resolve a pair of moves without Discord or network access. |
 | [Match service](src/matches.js) | Chooses bot moves, tracks invitations by interaction ID and checks who can play. |
 | [Rematch rules](src/replays.js) | Check participant permissions and enforce one claim per result within five minutes. |
-| [Discord adapter](src/discord/) | Builds command definitions, translates interactions into match operations, formats replies and sends REST requests. |
+| [Discord adapter](src/discord/) | Builds commands, routes interactions, controls message visibility and sends REST requests. |
+| [Discord messages](src/discord/messages.js) | Formats prompts, invitations, confirmations and results from explicit inputs. Run `node --test test/messages.test.js` to check the wording and formatting offline. |
 | [app.js](app.js) and [commands.js](commands.js) | Start the HTTP server and deploy global commands, respectively. |
 | [Configuration](src/config.js) and [logger](src/logger.js) | Validate supplied settings and emit structured diagnostics with approved fields. |
 
