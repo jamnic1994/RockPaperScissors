@@ -18,6 +18,7 @@ try {
   logger.debug('configured');
   await DiscordRequest(`applications/${appId}/commands`, {
     method: 'PUT',
+    responseType: 'none',
     body: buildCommands(games),
   });
   logger.info('registered');

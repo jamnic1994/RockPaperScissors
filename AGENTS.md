@@ -67,7 +67,7 @@ CI uses `npm ci`, checks syntax for all tracked JavaScript files and runs `npm t
 | Check Discord messages | `node --test test/messages.test.js` | Checks formatting offline with synthetic inputs. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
 | Check interaction route | `node --test test/route.test.js` | Tests verification and failure handling without listening on a port. |
-| Check REST failures | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
+| Check REST responses | `node --test test/api.test.js` | Uses injected transports and abort signals without contacting Discord. |
 | Deploy application commands | `npm run register` | Runs `node commands.js`. Replaces **all global commands** for the configured application with commands from the game registry, currently `/challenge` and **Challenge to Rock Paper Scissors**. |
 
 Run registration only for initial setup or intentional command changes. Never import `commands.js` in tests. Starting the server does not register commands.
@@ -78,7 +78,7 @@ For live tests, WebStorm's **Rock Paper Scissors - Dev + Tunnel** starts the two
 
 Keep request bytes intact until Discord signature verification. Forward asynchronous failures to the Express 4 route error handler. Only send private fallback replies for verified interactions before acknowledgement. Never send a second response or forward raw errors to logs.
 
-Keep the five-second REST timeout in `src/discord/api.js`. Do not automatically retry writes. Only suppress HTTP 404 with Discord code `10008` during message cleanup. Use `failureFields` for approved diagnostics and inject synthetic transports with `createDiscordRequest` in offline tests.
+Keep one five-second REST timeout through JSON body reading in `src/discord/api.js`. Use `publishMessage` for invitation posts that require a message ID. Use `responseType: 'none'` for command registration and message edits so unused response bodies are discarded. Do not automatically retry writes. Only suppress HTTP 404 with Discord code `10008` during message cleanup. Use `failureFields` for approved diagnostics and inject synthetic transports with `createDiscordRequest` in offline tests.
 
 Use the same approved log entry for readable development output and production JSON. Explicit `NODE_ENV=production` overrides the `npm run dev` formatting default. Inject the debug callback into the match service and emit only fixed event names without match data.
 
