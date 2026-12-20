@@ -59,6 +59,7 @@ test('malformed commands and controls return private notices without touching ma
 
 function timedGame(request, registry = games, allowSelfChallenges = false) {
   let time = 0;
+  const events = [];
   const timers = new Map();
   const clock = {
     now: () => time,
@@ -67,7 +68,11 @@ function timedGame(request, registry = games, allowSelfChallenges = false) {
       return () => timers.delete(callback);
     },
   };
-  const matches = createMatches(Math.random, { ...clock, timeoutSeconds: 15, allowSelfChallenges });
+  const matches = createMatches(Math.random, {
+    ...clock, timeoutSeconds: 15, allowSelfChallenges,
+    wallNow: () => 1_700_000_000_001 + time,
+    debug: event => events.push(event),
+  });
   const handle = createHandler(registry, matches, 'bot', request, undefined, clock);
   function advance(ms) {
     time += ms;
@@ -78,7 +83,7 @@ function timedGame(request, registry = games, allowSelfChallenges = false) {
       }
     }
   }
-  return { handle, advance, timers };
+  return { handle, advance, timers, events };
 }
 
 test('invalid opponents receive private errors without creating invitations or timers', () => {
@@ -272,6 +277,47 @@ test('expiration clears both messages and stale clicks remain private', async ()
   }
 });
 
+test('both messages show the same whole-second deadline from move submission', async () => {
+  const { handle, calls, advance, timers } = session();
+  const picker = handle(challenge('a', 'challenge', '2'));
+  advance(2_998);
+  const reply = handle(click('1', controlOf(picker)));
+  advance(2_000);
+  await reply.afterResponse();
+  assert.match(reply.response.data.content, /<t:1700000017:R>/);
+  assert.match(calls[0].body.content, /<t:1700000017:R>/);
+  assert.deepEqual([...timers.values()], [17_998]);
+  advance(12_999);
+  assert.equal(timers.size, 1);
+  advance(1);
+  assert.equal(timers.size, 0);
+});
+
+test('expiration during publication clears the late invitation without reopening the round', async () => {
+  let release;
+  const posted = new Promise(resolve => { release = resolve; });
+  const edits = [];
+  const { handle, advance, events, timers } = timedGame((path, options) => {
+    if (options.method === 'POST') return posted;
+    edits.push({ path, body: options.body });
+  });
+  const reply = choose(handle, challenge('a', 'challenge', '2'), 1);
+  const publishing = reply.afterResponse();
+  advance(15_000);
+  assert.equal(edits.length, 1);
+  release({ json: async () => ({ id: '99' }) });
+  await publishing;
+  assert.deepEqual(events, ['challengeCreated', 'challengeExpired']);
+  assert.equal(timers.size, 0);
+  assert.equal(edits.length, 2);
+  assert.ok(edits[1].path.endsWith('/99'));
+  for (const { body } of edits) {
+    assert.match(body.content, /expired/);
+    assert.deepEqual(body.components, []);
+  }
+  assert.match(handle(click('1', controlOf(reply))).response.data.content, /no longer active/);
+});
+
 test('withdrawal during publication clears the eventual public message', async () => {
   let release;
   const posted = new Promise(resolve => { release = resolve; });
@@ -288,16 +334,75 @@ test('withdrawal during publication clears the eventual public message', async (
 test('publication failure closes the round and clears the private control', async t => {
   const log = t.mock.method(console, 'error', () => {});
   const edits = [];
-  const { handle, timers } = timedGame(async (path, options) => {
+  const { handle, timers, events, advance } = timedGame(async (path, options) => {
     if (options.method === 'POST') throw new Error('private details');
     edits.push(options.body);
   });
   const reply = choose(handle, challenge('a', 'challenge', '2'), 0);
   await reply.afterResponse();
+  advance(15_000);
+  assert.deepEqual(events, ['challengeCreated', 'timerCancelled', 'challengeAborted']);
+  assert.equal(edits.length, 1);
   assert.equal(timers.size, 0);
   assert.deepEqual(edits[0].components, []);
   assert.match(edits[0].content, /Could not send/);
   assert.doesNotMatch(log.mock.calls[0].arguments[0], /private details|synthetic/);
+});
+
+for (const terminal of ['withdrawal', 'expiration']) {
+  test(`a publication failure after ${terminal} cannot overwrite that outcome`, async t => {
+    t.mock.method(console, 'error', () => {});
+    let rejectPost;
+    const posted = new Promise((_, reject) => { rejectPost = reject; });
+    const edits = [];
+    const { handle, advance, events, timers } = timedGame((path, options) => {
+      if (options.method === 'POST') return posted;
+      edits.push(options.body.content);
+    });
+    const reply = choose(handle, challenge('a', 'challenge', '2'), 0);
+    const publishing = reply.afterResponse();
+    const withdraw = terminal === 'withdrawal';
+    const cleanup = withdraw ? handle(click('1', controlOf(reply))).afterResponse() : advance(15_000);
+    rejectPost(new Error('publication failed'));
+    await Promise.all([publishing, cleanup]);
+    assert.equal(timers.size, 0);
+    assert.deepEqual(edits, withdraw ? [] : ['Challenge expired.']);
+    assert.deepEqual(events, withdraw
+      ? ['challengeCreated', 'timerCancelled', 'challengeCancelled']
+      : ['challengeCreated', 'challengeExpired']);
+  });
+}
+
+test('failed rematch publication directs the challenger to a new round without retrying', async t => {
+  t.mock.method(console, 'error', () => {});
+  const edits = [];
+  let posts = 0;
+  const { handle, timers, events } = timedGame(async (path, options) => {
+    if (options.method === 'POST') {
+      if (++posts === 1) return { json: async () => ({ id: '42' }) };
+      throw new Error('publication failed');
+    }
+    edits.push(options.body);
+  });
+  const initial = choose(handle, challenge('a', 'challenge', '2'), 0);
+  await initial.afterResponse();
+  const result = handle(click('2', { type: 2, custom_id: 'play:a:1' }));
+  await result.afterResponse();
+  edits.length = 0;
+  const rematch = controlOf(result);
+  const picker = handle(click('2', rematch));
+  const confirmation = handle(click('2', controlOf(picker)));
+  await confirmation.afterResponse();
+  assert.equal(posts, 2);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(events.slice(-3), ['challengeCreated', 'timerCancelled', 'challengeAborted']);
+  assert.equal(edits.length, 2);
+  assert.deepEqual(edits.find(body => !body.content), { components: [] });
+  const failure = edits.find(body => body.content);
+  assert.match(failure.content, /Could not send the rematch.*\/challenge/);
+  assert.deepEqual(failure.components, []);
+  assert.match(handle(click('1', rematch)).response.data.content, /no longer available/);
+  assert.match(handle(click('2', controlOf(confirmation))).response.data.content, /no longer active/);
 });
 
 test('failed expiration edits log safely and never reactivate a challenge', async t => {

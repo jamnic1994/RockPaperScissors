@@ -83,6 +83,23 @@ test('the default deadline is five minutes from creation', () => {
   assert.equal(matches.removeExpired(), 0);
 });
 
+test('wall-clock changes cannot shorten or extend the enforced deadline', () => {
+  let time = 123.5;
+  let wall = 1_700_000_000_999;
+  const matches = createMatches(Math.random, {
+    now: () => time, wallNow: () => wall, timeoutSeconds: 15,
+  });
+  const round = matches.start('a', game, '1', 'rock', '2');
+  matches.start('b', game, '1', 'paper', '2');
+  assert.equal(round.deadlineUnixMs, wall + 15_000);
+  wall += 60_000;
+  time += 14_999;
+  assert.equal(matches.finish('a', '2', 'rock').outcome.winner, null);
+  wall -= 120_000;
+  time += 1;
+  assert.match(matches.finish('b', '2', 'paper').error, /expired/);
+});
+
 test('an unauthorised click does not extend the deadline', () => {
   let time = 0;
   const matches = createMatches(Math.random, { timeoutSeconds: '2', now: () => time });
@@ -119,6 +136,7 @@ test('invalid timeout configuration fails at startup', () => {
 for (const [action, actor, denied, event] of [
   ['decline', '2', '1', 'challengeDeclined'],
   ['cancel', '1', '2', 'challengeCancelled'],
+  ['abort', '1', '2', 'challengeAborted'],
 ]) {
   test(`${action} checks roles and ends the match exactly once`, () => {
     const events = [];
@@ -138,6 +156,7 @@ for (const [action, actor, denied, event] of [
     timer();
     assert.equal(cancelled, 1);
     assert.ok(matches.cancel('a', '1').error);
+    assert.ok(matches.abort('a', '1').error);
     assert.ok(matches.decline('a', '2').error);
     assert.ok(matches.finish('a', '2', 'rock').error);
     assert.deepEqual(events, ['challengeCreated', 'timerCancelled', event]);

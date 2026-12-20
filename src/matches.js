@@ -10,6 +10,7 @@ export function createMatches(random = Math.random, {
   timeoutSeconds,
   allowSelfChallenges,
   now = () => performance.now(),
+  wallNow = Date.now,
   schedule = scheduleExpiration,
   debug = () => {},
 } = {}) {
@@ -45,6 +46,8 @@ export function createMatches(random = Math.random, {
       if (error) return { error };
 
       if (pending.has(id)) return { error: 'This challenge is already active.' };
+      // Capture both clocks at creation. Wall-clock changes must never alter the time left to play.
+      const deadlineUnixMs = wallNow() + timeoutMs;
       const match = { game, player, move, opponent, expiresAt: now() + timeoutMs, onExpire };
       pending.set(id, match);
       function checkDeadline() {
@@ -56,7 +59,7 @@ export function createMatches(random = Math.random, {
       }
       match.cancelTimer = schedule(checkDeadline, timeoutMs);
       debug('challengeCreated');
-      return { timeoutSeconds: options.timeoutSeconds };
+      return { timeoutSeconds: options.timeoutSeconds, deadlineUnixMs };
     }
     const moveIndex = Math.floor(random() * game.moves.length);
     const botMove = game.moves[moveIndex];
@@ -97,11 +100,20 @@ export function createMatches(random = Math.random, {
     return { player: match.player, opponent: match.opponent };
   }
 
-  function cancel(id, user) {
+  function endChallenge(id, user, event) {
     const { match, error } = lookup(id, user, 'player');
     if (error) return { error };
-    close(id, match, 'challengeCancelled');
+    close(id, match, event);
     return { player: match.player, opponent: match.opponent };
+  }
+
+  function cancel(id, user) {
+    return endChallenge(id, user, 'challengeCancelled');
+  }
+
+  // Only failed publication uses this transition. A late failure cannot undo a terminal action.
+  function abort(id, player) {
+    return endChallenge(id, player, 'challengeAborted');
   }
 
   function finish(id, user, move) {
@@ -115,5 +127,5 @@ export function createMatches(random = Math.random, {
     return { player: match.player, firstMove: match.move, outcome };
   }
 
-  return { opponentError, start, decline, cancel, finish, removeExpired };
+  return { opponentError, start, decline, cancel, abort, finish, removeExpired };
 }

@@ -60,6 +60,16 @@ function capture(level) {
   return { logger: createLogger(level, output), entries };
 }
 
+test('aborted invitations and player withdrawals have distinct fixed diagnostics', () => {
+  const { logger, entries } = capture('DEBUG');
+  logger.debug('challengeAborted', { details: 'private' });
+  logger.debug('challengeCancelled');
+  assert.deepEqual(entries.map(entry => entry.message), [
+    'Challenge aborted after invitation failure', 'Challenge withdrawn',
+  ]);
+  assert.doesNotMatch(JSON.stringify(entries), /private/);
+});
+
 test('logging thresholds filter lower levels and default to INFO', () => {
   const levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
   for (const level of [undefined, ...levels]) {

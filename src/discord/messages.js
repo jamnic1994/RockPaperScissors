@@ -87,3 +87,9 @@ export const completed = 'Challenge completed.';
 export const cancelled = 'Challenge cancelled.';
 export const selectionExpired = 'Move selection expired.';
 export const rematchExpired = 'Rematch expired.';
+
+export function invitationFailure(rematch) {
+  return rematch
+    ? 'Could not send the rematch. Use `/challenge` to start a new round.'
+    : 'Could not send the challenge. Please try again.';
+}

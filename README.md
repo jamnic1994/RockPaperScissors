@@ -20,7 +20,7 @@ Against another player, your selection starts the multiplayer countdown, updates
 
 The invitation has four grey buttons. Choose 🪨 Rock, 📄 Paper or ✂️ Scissors to play immediately, or ❌ to decline. Everyone in the channel can see the buttons, but only the invited player can use them. The original invitation updates with the result or the reason the round ended. Only a completed round reveals both moves.
 
-To withdraw, use **↩️ Withdraw Challenge** on your private confirmation before the opponent responds. Keep that confirmation open if you might withdraw. Dismissing it hides the button and leaves the round active. Both messages show the same deadline.
+To withdraw, use **↩️ Withdraw Challenge** on your private confirmation before the opponent responds. Keep that confirmation open if you might withdraw. Dismissing it hides the button and leaves the round active. Both messages show the same deadline. Discord displays whole seconds, so the timestamp rounds down by less than a second. The bot enforces the full configured timeout even if the system clock changes.
 
 After a multiplayer win or draw, either player can select **🔄 Rematch** for five minutes. Choose a move privately to challenge the other player again. **Cancel** closes your picker and leaves the offer available. Opening a picker does not extend the deadline.
 
@@ -83,7 +83,7 @@ With `LOG_LEVEL=DEBUG`, a completed multiplayer round in development looks like 
 [2026-12-15T12:00:06.001Z] [DEBUG] Match completed
 ```
 
-Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Solo rounds emit `Bot match completed`. Replay requests and timeouts emit `Play again requested` and `Replay expired`. Multiplayer rematches emit `Rematch requested` when a picker opens and `Rematch initiated` when a player commits a move. These events describe local match state and omit player identities, moves and interaction IDs.
+Declines, withdrawals and timeouts emit `Challenge declined`, `Challenge withdrawn` and `Challenge expired` respectively. Failed invitation posts that close an active round emit `Challenge aborted after invitation failure`. Solo rounds emit `Bot match completed`. Replay requests and timeouts emit `Play again requested` and `Replay expired`. Multiplayer rematches emit `Rematch requested` when a picker opens and `Rematch initiated` when a player commits a move. These events describe local match state and omit player identities, moves and interaction IDs.
 
 | Minimum level | Events included |
 | --- | --- |
@@ -154,7 +154,7 @@ Run registration once during setup and again when command definitions change. To
 
 - The first valid move, decline or withdrawal ends the round. Self-challenges let the same person act in either role.
 - Multiplayer challenges expire five minutes after creation by default. The bot attempts to clear both sets of controls at the deadline. Bot rounds are unaffected.
-- If the public invitation cannot be posted, the bot closes the round and tries to notify the challenger privately. Stale controls return a private notice.
+- If the public invitation cannot be posted, the bot closes the round and tries to notify the challenger privately. A failed rematch consumes the original offer. Start another round with `/challenge`. Stale controls return a private notice.
 - Restarting the server clears private move prompts, rematch offers and pending challenges, including during development reloads. The bot does not save scores or match history.
 
 ## Architecture and adding games

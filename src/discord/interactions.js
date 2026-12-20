@@ -67,10 +67,10 @@ export function createHandler(games, matches, appId, request, logger = createLog
     } catch (error) {
       logger.error('invitationFailed', failureFields(error, 'publishInvitation'));
       if (invitations.get(id) !== invitation) return;
-      const result = matches.cancel(id, player);
+      const result = matches.abort(id, player);
       if (result.error) return;
       invitations.delete(id);
-      await edit(invitation.privateEndpoint, 'Could not send the challenge. Please try again.', 'updateConfirmation');
+      await edit(invitation.privateEndpoint, messages.invitationFailure(invitation.rematch), 'updateConfirmation');
     }
   }
 
@@ -228,7 +228,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
   function startChallenge(id, game, player, move, opponent, token, previousResult) {
     // Use the fresh component interaction for edits throughout the full multiplayer deadline.
     const webhook = `webhooks/${appId}/${token}`;
-    const invitation = { game, privateEndpoint: `${webhook}/messages/@original` };
+    const invitation = { game, rematch: Boolean(previousResult), privateEndpoint: `${webhook}/messages/@original` };
     const round = matches.start(id, game, player, move, opponent, () => {
       invitations.delete(id);
       const { privateText, publicText } = messages.expired(player, opponent);
@@ -240,14 +240,15 @@ export function createHandler(games, matches, appId, request, logger = createLog
     if (round.error) return notice(round.error);
     invitations.set(id, invitation);
 
-    const deadline = Math.ceil(Date.now() / 1000) + round.timeoutSeconds;
+    // Discord takes whole seconds. Never advertise time beyond the enforced deadline.
+    const deadline = Math.floor(round.deadlineUnixMs / 1000);
     const confirmation = {
       content: messages.confirmation(opponent, move, deadline),
       components: withdrawControls(id),
     };
     // The private original is editable via @original. Only the public follow-up mentions the opponent.
     const body = {
-      content: messages.invitation(game, player, opponent, deadline, Boolean(previousResult)),
+      content: messages.invitation(game, player, opponent, deadline, invitation.rematch),
       components: moveControls(id, game.moves),
       allowed_mentions: { users: [opponent] },
     };
