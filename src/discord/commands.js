@@ -1,6 +1,4 @@
-export function label(move) {
-  return move[0].toUpperCase() + move.slice(1);
-}
+export { label } from './messages.js';
 
 export const userCommand = 'Challenge to Rock Paper Scissors';
 
