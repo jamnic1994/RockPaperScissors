@@ -1,38 +1,12 @@
+import { InteractionType, InteractionResponseType as Response, InteractionResponseFlags } from 'discord-interactions';
 import {
-  InteractionType, InteractionResponseType as Response, InteractionResponseFlags,
-  MessageComponentTypes as Component, ButtonStyleTypes,
-} from 'discord-interactions';
+  moveControls, parseComponent, playAgainControls, rematchControls, selectedMove, withdrawControls,
+} from './components.js';
 import { userCommand } from './commands.js';
 import * as messages from './messages.js';
 import { failureFields, updateMessage } from './api.js';
 import { createRematch, replayLifetimeMs } from '../replays.js';
 import { createLogger } from '../logger.js';
-
-const row = components => ({ type: Component.ACTION_ROW, components });
-const button = (custom_id, name, label) => ({
-  type: Component.BUTTON, style: ButtonStyleTypes.SECONDARY, custom_id,
-  ...(name && { emoji: { name } }), ...(label && { label }),
-});
-
-function moveControls(id, moves, mode = 'invitation') {
-  const privatePicker = mode !== 'invitation';
-  const action = privatePicker ? 'pick' : 'play';
-  let exit = button(`decline:${id}`, '❌');
-  if (mode === 'initial') exit = button(`cancel:${id}`, null, 'Cancel');
-  if (mode === 'replay') exit = button(`back:${id}`, '↩️', 'Back');
-  // Reserve the fifth button for leaving the current screen.
-  if (moves.length > 4) {
-    return [row([{
-      type: Component.STRING_SELECT, custom_id: `${privatePicker ? 'choose' : 'select'}:${id}`,
-      options: moves.map((move, index) => ({ label: messages.label(move), value: String(index) })),
-    }]), row([exit])];
-  }
-  const choices = moves.map((move, index) => {
-    const icon = messages.moveIcon(move);
-    return button(`${action}:${id}:${index}`, icon, icon ? undefined : messages.label(move));
-  });
-  return [row([...choices, exit])];
-}
 
 function privateMessage(content, components = []) {
   const data = { content, flags: InteractionResponseFlags.EPHEMERAL };
@@ -58,13 +32,6 @@ function resolveOpponent(option, users, appId) {
     return { error: "You can't challenge another bot. Choose a player or leave the opponent empty to play against me." };
   }
   return { opponent: id };
-}
-
-function selectedMove(moves, select, index, values) {
-  if (select !== (moves.length > 4)) return;
-  if (select && (!Array.isArray(values) || values.length !== 1 || !hasText(values[0]))) return;
-  const choice = select ? values[0] : index;
-  if (/^\d+$/.test(choice) && Object.hasOwn(moves, choice)) return moves[choice];
 }
 
 function scheduleExpiry(callback, delay) {
@@ -138,7 +105,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
       },
     });
     rematches.set(id, { game, endpoint, offer, pickers: new Map() });
-    return row([button(`rematch:${id}`, '🔄', 'Rematch')]);
+    return rematchControls(id);
   }
 
   // Invalidate every picker synchronously. Discord edits can wait for acknowledgement.
@@ -205,19 +172,20 @@ export function createHandler(games, matches, appId, request, logger = createLog
 
     const content = mode === 'result' ? result : prompt;
     const components = mode === 'result'
-      ? [row([button(`again:${id}`, '🔄', 'Play Again')])]
+      ? playAgainControls(id)
       : moveControls(id, game.moves, mode);
     return { response: { type: Response.UPDATE_MESSAGE, data: { content, components } } };
   }
 
-  function privateAction(id, player, interaction, action, index) {
+  function privateAction(control, player, interaction) {
+    const { id, action } = control;
     const view = privateViews.get(id);
     if (!view) return notice('This move selection is no longer active. Start a new round.');
     if (player !== view.player) return notice('Only the challenger can use these controls.');
     const { game, opponent, mode, result } = view;
-    const { id: nextId, token, data } = interaction;
+    const { id: nextId, token } = interaction;
     const expired = !view.rematchId && now() >= view.expiresAt;
-    const move = selectedMove(game.moves, action === 'choose', index, data.values);
+    const move = selectedMove(game.moves, control);
     const exit = mode === 'initial' ? 'cancel' : 'back';
     const valid = mode === 'result' ? action === 'again' : action === exit || move !== undefined;
     if (!expired && !valid) return notice('Invalid move.');
@@ -275,7 +243,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
     const deadline = Math.ceil(Date.now() / 1000) + round.timeoutSeconds;
     const confirmation = {
       content: messages.confirmation(opponent, move, deadline),
-      components: [row([button(`withdraw:${id}`, '↩️', 'Withdraw Challenge')])],
+      components: withdrawControls(id),
     };
     // The private original is editable via @original. Only the public follow-up mentions the opponent.
     const body = {
@@ -294,18 +262,11 @@ export function createHandler(games, matches, appId, request, logger = createLog
   }
 
   function respond(interaction, player) {
-    const { data } = interaction;
-    const parts = /^(pick|choose|cancel|again|back|rematch|play|select|decline|withdraw):([a-zA-Z0-9_-]+)(?::(\d+))?$/.exec(data.custom_id);
-    if (!parts) return notice('Unknown action.');
-    const [, action, id, index] = parts;
-    const select = action === 'select' || action === 'choose';
-    const expected = select ? Component.STRING_SELECT : Component.BUTTON;
-    const needsIndex = action === 'play' || action === 'pick';
-    if (data.component_type !== expected || needsIndex !== (index !== undefined)) {
-      return notice('Invalid challenge.');
-    }
+    const control = parseComponent(interaction.data);
+    if (control.error) return notice(control.error);
+    const { action, id } = control;
     if (['pick', 'choose', 'cancel', 'again', 'back'].includes(action)) {
-      return privateAction(id, player, interaction, action, index);
+      return privateAction(control, player, interaction);
     }
     if (action === 'rematch') return requestRematch(id, player, interaction);
     const invitation = invitations.get(id);
@@ -334,13 +295,13 @@ export function createHandler(games, matches, appId, request, logger = createLog
       return complete(messages.declined(round.player, player));
     }
 
-    const move = selectedMove(invitation.game.moves, select, index, data.values);
+    const move = selectedMove(invitation.game.moves, control);
     if (!move) return notice('Invalid move.');
     const round = matches.finish(id, player, move);
     if (round.error) return notice(round.error);
     const publicText = messages.multiplayerResult([round.player, player], [round.firstMove, move], round.outcome);
-    const rematch = offerRematch(id, invitation.game, round.player, player, interaction.token);
-    return complete({ publicText, privateText: messages.completed }, [rematch]);
+    const controls = offerRematch(id, invitation.game, round.player, player, interaction.token);
+    return complete({ publicText, privateText: messages.completed }, controls);
   }
 
   return function handle(interaction) {
@@ -360,7 +321,6 @@ export function createHandler(games, matches, appId, request, logger = createLog
       return openPicker(id, data, player, token);
     }
 
-    if (!hasText(data.custom_id)) return notice('Unknown action.');
     return respond(interaction, player);
   };
 }
