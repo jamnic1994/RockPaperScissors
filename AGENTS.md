@@ -29,6 +29,8 @@ Use Node.js 18 or later and npm. The project uses JavaScript ES modules. There i
 | `test/replays.test.js` | Tests rematch claims and deadlines with an injected clock and scheduler. |
 | `src/discord/commands.js` | Builds slash and user command payloads from the game registry without deploying them. |
 | `src/discord/interactions.js` | Routes interactions, coordinates gameplay and controls message visibility and delivery. |
+| `src/discord/components.js` | Builds buttons, menus and action rows, validates component IDs and resolves move indices. |
+| `test/components.test.js` | Checks control layouts, identifier round trips and malformed input. |
 | `src/discord/messages.js` | Formats move labels, prompts, results and challenge messages without network calls or match state. |
 | `test/messages.test.js` | Checks exact Discord text, mentions, emojis, line breaks and relative timestamps. |
 | `src/discord/api.js` | Bounds Discord REST requests, classifies failures and handles message cleanup errors. |
@@ -61,6 +63,7 @@ CI uses `npm ci`, checks syntax for all tracked JavaScript files and runs `npm t
 | Check configuration and logging | `node --test test/config.test.js test/logger.test.js` | Tests validators and captured JSON logs offline. |
 | Check match rules | `node --test test/matches.test.js` | Exercises self-challenge validation and deadlines without real-time delays. |
 | Check rematch rules | `node --test test/replays.test.js` | Exercises permissions and expiry offline. |
+| Check Discord components | `node --test test/components.test.js` | Checks generated controls and component parsing offline. |
 | Check Discord messages | `node --test test/messages.test.js` | Checks formatting offline with synthetic inputs. |
 | Check Discord interactions | `node --test test/interactions.test.js` | Runs simulated interactions and command payload tests offline. |
 | Check interaction route | `node --test test/route.test.js` | Tests verification and failure handling without listening on a port. |
@@ -92,7 +95,7 @@ Keep validators independent of runtime environment access. Registration only nee
 - Keep gameplay text formatting in `src/discord/messages.js`. Pass explicit outcomes and deadlines. Keep the challenger's move out of public invitation inputs.
 - Keep Discord edits in `src/discord/interactions.js`. Send **Withdraw Challenge** only in the private original response and publish the invitation after acknowledgement. Never expose the selected move publicly until completion. Remove the original controls from both messages on every terminal action. Test with an injected clock, scheduler and simulated REST requests.
 
-- Keep Rock Paper Scissors moves and scoring in `src/games/rock-paper-scissors.js`. Use lowercase move identifiers in the rules and move controls. Map button indices to the registered strategy's moves in the Discord adapter.
+- Keep Rock Paper Scissors moves and scoring in `src/games/rock-paper-scissors.js`. Use lowercase move identifiers in the rules and move controls. Keep component construction and parsing together in `src/discord/components.js`. Resolve button and menu indices against the registered strategy's moves. Test each generated control through the parser. Keep permissions and lifecycle checks outside the component module.
 - Follow the game strategy contract in README.md. Each dependency-free strategy in `src/games/` exposes `name`, `moves` and a pure `resolve(first, second)` function. Register it in `src/games/index.js`.
 - Keep random bot move selection and match state in `src/matches.js`. Pass both moves explicitly to `resolve`. Return `{ winner: null }` for a draw or a zero-based winner index and a verb for a win, such as `{ winner: 0, verb: 'covers' }`.
 - Cover all nine ordered Rock Paper Scissors move pairs in `test/games.test.js`, including three draws and each winning combination in both orders.
