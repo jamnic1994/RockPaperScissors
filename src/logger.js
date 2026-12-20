@@ -38,7 +38,7 @@ const discordEvents = new Set(['registrationFailed', 'cleanupFailed', 'expiratio
 const operations = new Set(['clearRematch', 'registerCommands', 'publishInvitation', 'updateInvitation', 'updateConfirmation', 'expireChallenge']);
 const failures = new Set([
   'badRequest', 'unauthorized', 'forbidden', 'notFound', 'unknownMessage', 'rateLimited',
-  'server', 'http', 'timeout', 'network', 'unexpected',
+  'server', 'http', 'timeout', 'network', 'invalidResponse', 'unexpected',
 ]);
 
 function addDiscordFields(entry, { operation, kind, status, retryAfterSeconds }) {

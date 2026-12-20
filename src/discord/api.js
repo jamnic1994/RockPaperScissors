@@ -30,6 +30,15 @@ export class DiscordApiError extends Error {
   }
 }
 
+async function discardBody(response) {
+  // Releasing an unused stream must not change the outcome of an acknowledged write.
+  try {
+    await response.body?.cancel();
+  } catch {
+    // A closed or interrupted stream may already be unavailable.
+  }
+}
+
 async function responseError(response, signal) {
   const { status } = response;
   let kind = httpFailure(status);
@@ -50,14 +59,14 @@ async function responseError(response, signal) {
         retryAfterSeconds = Number(delay);
       }
     }
-    // Discard unused error bodies without allowing cancellation to hide the HTTP status.
-    await response.body?.cancel().catch(() => {});
+    await discardBody(response);
   }
   return new DiscordApiError(kind, status, retryAfterSeconds);
 }
 
 export function createDiscordRequest(transport, timeoutSignal = ms => AbortSignal.timeout(ms)) {
-  return async (endpoint, { method, body }) => {
+  return async (endpoint, { method, body, responseType = 'none' }) => {
+    if (responseType !== 'none' && responseType !== 'json') throw new TypeError('Invalid response type');
     const signal = timeoutSignal(5000);
     const options = { method, body: JSON.stringify(body), signal };
     let response;
@@ -67,11 +76,28 @@ export function createDiscordRequest(transport, timeoutSignal = ms => AbortSigna
       throw new DiscordApiError(signal.aborted ? 'timeout' : 'network');
     }
     if (!response.ok) throw await responseError(response, signal);
-    return response;
+    if (responseType === 'none') return discardBody(response);
+
+    // Fetch resolves at the headers. The same deadline also covers reading the JSON body.
+    try {
+      return await response.json();
+    } catch (error) {
+      if (signal.aborted) throw new DiscordApiError('timeout', response.status);
+      const kind = error instanceof SyntaxError ? 'invalidResponse' : 'network';
+      throw new DiscordApiError(kind, response.status);
+    }
   };
 }
 
 export const DiscordRequest = createDiscordRequest(send);
+
+export async function publishMessage(request, endpoint, body) {
+  const message = await request(endpoint, { method: 'POST', body, responseType: 'json' });
+  if (typeof message?.id !== 'string' || !/^\d+$/.test(message.id)) {
+    throw new DiscordApiError('invalidResponse');
+  }
+  return message.id;
+}
 
 export function failureFields(error, operation) {
   if (!(error instanceof DiscordApiError)) return { operation, kind: 'unexpected' };
@@ -82,7 +108,7 @@ export function failureFields(error, operation) {
 // Cleanup happens after acknowledgement. A failure must never replay the interaction.
 export async function updateMessage(request, endpoint, options, operation, logger) {
   try {
-    await request(endpoint, options);
+    await request(endpoint, { ...options, responseType: 'none' });
   } catch (error) {
     const fields = failureFields(error, operation);
     if (fields.kind === 'unknownMessage') return;

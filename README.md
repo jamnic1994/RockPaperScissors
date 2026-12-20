@@ -100,7 +100,7 @@ Malformed commands and stale controls receive private notices. Unexpected failur
 
 #### Discord request failures
 
-Outbound REST requests have a five-second timeout and no automatic retries. A timeout can occur after Discord has applied the change. Check the result before repeating a registration. Registration failures exit with a nonzero status.
+Outbound REST requests have a single five-second timeout covering the request and any required JSON body. Writes are never retried automatically. Invitation posts require a message ID. Empty or malformed JSON and unusable IDs produce an `invalidResponse` diagnostic. Command registration and message edits discard unused response bodies after Discord confirms success. A timeout can occur after Discord has applied the change. Check the result before repeating a registration. Registration failures exit with a nonzero status.
 
 Message cleanup and expiration edits are best effort. An already deleted message (Discord code `10008` with HTTP 404) needs no further action. Other failures leave the match state unchanged and produce a warning or error. Diagnostics identify the operation and failure category, plus the HTTP status when available. For HTTP 429, a numeric `Retry-After` header is logged as `retryAfterSeconds`.
 

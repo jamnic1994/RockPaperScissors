@@ -5,6 +5,7 @@ import { games } from '../src/games/index.js';
 import { createMatches } from '../src/matches.js';
 import { buildCommands } from '../src/discord/commands.js';
 import { createHandler } from '../src/discord/interactions.js';
+import { createDiscordRequest } from '../src/discord/api.js';
 
 function challenge(id, name, opponent) {
   const options = [];
@@ -150,7 +151,7 @@ function session(registry = games, self = false) {
   const calls = [];
   const game = timedGame(async (path, options) => {
     calls.push({ path, ...options });
-    return { json: async () => ({ id: '42' }) };
+    return { id: '42' };
   }, registry, self);
   async function invite(id = 'a', name = 'challenge', move = 'paper') {
     const reply = choose(game.handle, challenge(id, name, self ? '1' : '2'), registry.get(name).moves.indexOf(move));
@@ -158,6 +159,7 @@ function session(registry = games, self = false) {
     await reply.afterResponse();
     const post = calls.at(-1);
     assert.equal(post.method, 'POST');
+    assert.equal(post.responseType, 'json');
     return {
       confirmation: reply.response.data, withdraw: controlOf(reply),
       publicBody: post.body, buttons: post.body.components[0].components,
@@ -231,6 +233,7 @@ for (const action of ['play', 'decline', 'withdraw']) {
     assert.equal(calls.length, 2);
     const patch = calls[1];
     assert.equal(patch.method, 'PATCH');
+    assert.equal(patch.responseType, 'none');
     assert.ok(patch.path.endsWith(action === 'withdraw' ? '/42' : '/@original'));
     assert.deepEqual(patch.body.components, []);
     if (action === 'play') {
@@ -305,7 +308,7 @@ test('expiration during publication clears the late invitation without reopening
   const publishing = reply.afterResponse();
   advance(15_000);
   assert.equal(edits.length, 1);
-  release({ json: async () => ({ id: '99' }) });
+  release({ id: '99' });
   await publishing;
   assert.deepEqual(events, ['challengeCreated', 'challengeExpired']);
   assert.equal(timers.size, 0);
@@ -326,7 +329,7 @@ test('withdrawal during publication clears the eventual public message', async (
   const reply = choose(handle, challenge('a', 'challenge', '2'), 1);
   const publishing = reply.afterResponse();
   const withdrawn = handle(click('1', controlOf(reply))).afterResponse();
-  release({ json: async () => ({ id: '99' }) });
+  release({ id: '99' });
   await Promise.all([publishing, withdrawn]);
   assert.deepEqual(edits, ['webhooks/bot/synthetic/messages/99']);
 });
@@ -379,7 +382,7 @@ test('failed rematch publication directs the challenger to a new round without r
   let posts = 0;
   const { handle, timers, events } = timedGame(async (path, options) => {
     if (options.method === 'POST') {
-      if (++posts === 1) return { json: async () => ({ id: '42' }) };
+      if (++posts === 1) return { id: '42' };
       throw new Error('publication failed');
     }
     edits.push(options.body);
@@ -408,7 +411,7 @@ test('failed rematch publication directs the challenger to a new round without r
 test('failed expiration edits log safely and never reactivate a challenge', async t => {
   const log = t.mock.method(console, 'warn', () => {});
   const { handle, advance } = timedGame(async (path, options) => {
-    if (options.method === 'POST') return { json: async () => ({ id: '42' }) };
+    if (options.method === 'POST') return { id: '42' };
     throw new Error('private details');
   });
   const reply = choose(handle, challenge('a', 'challenge', '2'), 0);
@@ -423,7 +426,7 @@ test('failed expiration edits log safely and never reactivate a challenge', asyn
 test('a failed private edit cannot reopen a completed round', async t => {
   const log = t.mock.method(console, 'warn', () => {});
   const { handle, timers } = timedGame(async (path, options) => {
-    if (options.method === 'POST') return { json: async () => ({ id: '42' }) };
+    if (options.method === 'POST') return { id: '42' };
     throw new Error('private details');
   });
   const invite = choose(handle, challenge('a', 'challenge', '2'), 0);
@@ -794,3 +797,25 @@ for (const action of ['decline', 'withdraw', 'expire']) {
     assert.match(handle(click('1', rematch)).response.data.content, /no longer available/);
   });
 }
+
+test('malformed successful invitation JSON aborts the round and logs only approved fields', async t => {
+  const log = t.mock.method(console, 'error', () => {});
+  const methods = [];
+  const request = createDiscordRequest((_, { method }) => {
+    methods.push(method);
+    return method === 'POST' ? new Response('private malformed response') : new Response(null, { status: 204 });
+  });
+  const { handle, timers, events } = timedGame(request);
+  const reply = choose(handle, challenge('a', 'challenge', '2'), 0);
+  await reply.afterResponse();
+  assert.deepEqual(methods, ['POST', 'PATCH']);
+  assert.equal(timers.size, 0);
+  assert.deepEqual(events, ['challengeCreated', 'timerCancelled', 'challengeAborted']);
+  assert.equal(log.mock.callCount(), 1);
+  const [line] = log.mock.calls[0].arguments;
+  assert.doesNotMatch(line, /private|synthetic|webhooks/);
+  const entry = JSON.parse(line);
+  assert.equal(entry.operation, 'publishInvitation');
+  assert.equal(entry.kind, 'invalidResponse');
+  assert.equal(entry.status, 200);
+});

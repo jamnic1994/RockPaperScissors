@@ -4,7 +4,7 @@ import {
 } from './components.js';
 import { userCommand } from './commands.js';
 import * as messages from './messages.js';
-import { failureFields, updateMessage } from './api.js';
+import { failureFields, publishMessage, updateMessage } from './api.js';
 import { createRematch, replayLifetimeMs } from '../replays.js';
 import { createLogger } from '../logger.js';
 
@@ -60,9 +60,7 @@ export function createHandler(games, matches, appId, request, logger = createLog
 
   async function publish(id, player, webhook, invitation, body) {
     try {
-      const response = await request(webhook, { method: 'POST', body });
-      const { id: messageId } = await response.json();
-      if (!hasText(messageId)) throw new Error('Missing invitation ID');
+      const messageId = await publishMessage(request, webhook, body);
       return `${webhook}/messages/${messageId}`;
     } catch (error) {
       logger.error('invitationFailed', failureFields(error, 'publishInvitation'));
